@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-
-import '../../data/repos/location_repo.dart' show pathSeparator;
 
 class LabelData {
   const LabelData({required this.name, required this.path, required this.code});
@@ -17,13 +16,29 @@ class LabelData {
   final String code;
 }
 
+/// DejaVu Sans regular + bold, loaded once from the asset bundle. The PDF
+/// built-in fonts only cover Latin-1, so umlauts beyond it, "›" or non-Latin
+/// names would not render.
+pw.ThemeData? _theme;
+Future<pw.ThemeData> _labelTheme() async {
+  if (_theme != null) return _theme!;
+  Future<pw.Font> load(String name) async =>
+      pw.Font.ttf(await rootBundle.load('assets/fonts/$name'));
+  return _theme = pw.ThemeData.withFont(
+    base: await load('DejaVuSans.ttf'),
+    bold: await load('DejaVuSans-Bold.ttf'),
+  );
+}
+
 const labelColumns = 3;
 const labelRows = 7;
 
 /// A4 sticker sheet (3 x 7, 63.5 x 38.1 mm cells): QR code on the left, the
 /// location name, its path and the code on the right.
 Future<Uint8List> buildLabelsPdf(List<LabelData> labels) async {
+  final theme = await _labelTheme();
   final doc = pw.Document(
+    theme: theme,
     title: 'Location labels',
     author: 'Home Inventory',
     creator: 'Home Inventory',
@@ -56,8 +71,6 @@ Future<Uint8List> buildLabelsPdf(List<LabelData> labels) async {
   return doc.save();
 }
 
-String _ascii(String s) => s.replaceAll(pathSeparator, ' > ');
-
 pw.Widget _cell(LabelData l) {
   return pw.Container(
     padding: const pw.EdgeInsets.all(6),
@@ -87,7 +100,7 @@ pw.Widget _cell(LabelData l) {
               ),
               if (l.path != l.name)
                 pw.Text(
-                  _ascii(l.path),
+                  l.path,
                   maxLines: 3,
                   style: const pw.TextStyle(fontSize: 7),
                 ),

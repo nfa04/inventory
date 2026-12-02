@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show LicenseRegistry;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:home_inventory/app/adaptive_scaffold.dart';
 import 'package:home_inventory/core/auth_store.dart';
+import 'package:home_inventory/core/font_licenses.dart';
 import 'package:home_inventory/core/prefs.dart';
 import 'package:home_inventory/core/providers.dart';
 import 'package:home_inventory/data/sync/sync_engine.dart';
@@ -13,6 +18,8 @@ import 'package:home_inventory/features/inventory/expiring_screen.dart';
 import 'package:home_inventory/features/inventory/inventory_screen.dart';
 import 'package:home_inventory/features/locations/label_pdf.dart';
 import 'package:home_inventory/features/scan/code_scanner.dart';
+import 'package:home_inventory/features/settings/settings_screen.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support.dart';
@@ -271,6 +278,61 @@ void main() {
       final bytes = await buildLabelsPdf(labels);
       expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
       expect(bytes.length, greaterThan(1000));
+    });
+
+    test('renders umlauts and non-Latin text with the bundled font', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final warnings = <String>[];
+      final bytes = await runZoned(
+        () => buildLabelsPdf(const [
+          LabelData(
+            name: 'Vorratsschrank Ärger Ωmega 食品',
+            path: 'Küche › Vorratsschrank',
+            code: 'INVLOC:KUE123',
+          ),
+        ]),
+        zoneSpecification: ZoneSpecification(
+          print: (self, parent, zone, line) => warnings.add(line),
+        ),
+      );
+      expect(
+        warnings.where((w) => w.toLowerCase().contains('unicode')),
+        isEmpty,
+        reason: warnings.join('\n'),
+      );
+      expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+      // The font is embedded (subset name carries the family).
+      expect(latin1.decode(bytes, allowInvalid: true), contains('DejaVuSans'));
+    });
+  });
+
+  group('font license', () {
+    testWidgets('DejaVu license is in the LicenseRegistry', (tester) async {
+      registerFontLicenses();
+      final entries = await LicenseRegistry.licenses.toList();
+      final dejavu = entries.where(
+        (e) => e.packages.contains('DejaVu Sans (font)'),
+      );
+      expect(dejavu, hasLength(1));
+      expect(
+        dejavu.single.paragraphs.map((p) => p.text).join(' '),
+        contains('Bitstream Vera'),
+      );
+    });
+  });
+
+  group('app version', () {
+    test('comes from the platform package info', () async {
+      PackageInfo.setMockInitialValues(
+        appName: 'Home Inventory',
+        packageName: 'x',
+        version: '3.4.5',
+        buildNumber: '7',
+        buildSignature: '',
+      );
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      expect(await c.read(appVersionProvider.future), '3.4.5');
     });
   });
 }

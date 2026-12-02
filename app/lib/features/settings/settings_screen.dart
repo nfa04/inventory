@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/models.dart';
@@ -10,8 +11,14 @@ import '../../core/providers.dart';
 import '../../data/sync/sync_engine.dart';
 import '../common/sync_indicator.dart';
 
-/// Keep in sync with `version:` in pubspec.yaml.
-const appVersion = '1.0.0';
+/// The app's own version (pubspec `version:`), read from the platform.
+final appVersionProvider = FutureProvider<String>((ref) async {
+  try {
+    return (await PackageInfo.fromPlatform()).version;
+  } catch (_) {
+    return '?';
+  }
+});
 
 final aboutProvider = FutureProvider.autoDispose<AboutInfo>(
   (ref) => ref.watch(apiClientProvider).about(),
@@ -225,7 +232,7 @@ class SettingsScreen extends ConsumerWidget {
                   leading: const Icon(Icons.info_outline),
                   title: const Text('Home Inventory'),
                   subtitle: Text(
-                    'App version $appVersion'
+                    'App version ${ref.watch(appVersionProvider).value ?? ''}'
                     '${about.value == null ? '' : ' · server ${about.value!.version}'}',
                   ),
                 ),
@@ -269,7 +276,7 @@ class SettingsScreen extends ConsumerWidget {
                   onTap: () => showLicensePage(
                     context: context,
                     applicationName: 'Home Inventory',
-                    applicationVersion: appVersion,
+                    applicationVersion: ref.read(appVersionProvider).value,
                     applicationLegalese:
                         'AGPL-3.0-or-later. Product data © Open Food Facts '
                         'contributors, ODbL.',

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app/theme.dart';
+import 'core/font_licenses.dart';
 import 'core/prefs.dart';
 import 'core/providers.dart';
 import 'router.dart';
@@ -18,6 +19,7 @@ import 'router.dart';
 /// The UI talks ONLY to the repositories in lib/data/repos/ (via providers).
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  registerFontLicenses();
   final prefs = await SharedPreferences.getInstance();
   runApp(
     ProviderScope(

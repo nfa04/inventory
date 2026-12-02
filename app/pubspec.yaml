@@ -53,6 +53,7 @@ dependencies:
   qr_flutter: ^4.1.0
   web: ^1.1.2
   url_launcher: ^6.3.3
+  package_info_plus: ^10.2.2
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -77,6 +78,14 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  # DejaVu Sans (Bitstream Vera license + public domain): Unicode text in the
+  # label PDFs (the PDF built-in fonts are Latin-1 only). The license text is
+  # registered in the app's license page (lib/core/font_licenses.dart).
+  assets:
+    - assets/fonts/DejaVuSans.ttf
+    - assets/fonts/DejaVuSans-Bold.ttf
+    - assets/fonts/DejaVu-LICENSE.txt
 
   # To add assets to your application, add an assets section, like this:
   # assets:
