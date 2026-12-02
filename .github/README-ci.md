@@ -9,8 +9,9 @@ Workflows live in `.github/workflows/`. Actions are pinned to major version tags
   - `server-licenses`: `cargo deny check licenses bans` (uses `server/deny.toml`).
   - `app-checks`: pub get, drift codegen, `dart format --set-exit-if-changed lib test`, `flutter analyze`, `flutter test`, `tool/check_licenses.dart`.
   - `build`: calls `build.yml` once the relevant checks pass.
+- `ci.yml` also has a build-only `docker` job (no push) that runs when `Dockerfile`, `.dockerignore` or `deploy/**` change; it also validates the compose file.
 - `build.yml` (reusable) builds: server release binary, Android (split APKs + AAB), web (wasm), Linux, Windows, macOS, iOS. Artifacts are kept 14 days.
-- `release.yml` runs on `v*` tags: calls `build.yml`, then creates a GitHub Release with all artifacts attached. Only the `release` job has `contents: write`. A GHCR Docker publish job is a TODO there.
+- `release.yml` runs on `v*` tags: calls `build.yml`, then creates a GitHub Release with all artifacts attached. Only the `release` job has `contents: write`. The `docker` job (only `packages: write` there) builds the multi-arch (amd64/arm64) image and pushes it to `ghcr.io/<owner>/<repo>` with semver tags and `latest`.
 
 Job graph: `changes` -> `server`, `server-licenses`, `app-checks` -> `build` (server-binary, android, web, linux, windows, macos, ios in parallel).
 

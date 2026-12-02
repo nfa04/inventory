@@ -1,0 +1,96 @@
+# Home Inventory stack. From the repo root:
+#   cp deploy/.env.example deploy/.env   # then edit
+#   docker compose -f deploy/docker-compose.yml up -d
+# Optional nightly backups:  ... --profile backup up -d
+# Works with Docker Compose and podman compose.
+name: home-inventory
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-inventory}
+      POSTGRES_DB: ${POSTGRES_DB:-inventory}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./postgres.conf:/etc/postgresql/postgresql.conf:ro,z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    mem_limit: 128m
+    # No ports published: only the server talks to the database.
+
+  server:
+    image: ${INVENTORY_IMAGE:-home-inventory:latest}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-inventory}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-inventory}
+      BIND: 0.0.0.0:8080
+    ports:
+      - "${HOST_BIND:-127.0.0.1}:${HOST_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    mem_limit: 64m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  # Nightly pg_dump, keeps the newest 14 files in ./backups.
+  # Enable with: docker compose -f deploy/docker-compose.yml --profile backup up -d
+  backup:
+    image: postgres:17-alpine
+    profiles: ["backup"]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-inventory}
+      PGDATABASE: ${POSTGRES_DB:-inventory}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_KEEP: "14"
+      BACKUP_HOUR: "03"   # UTC hour of the daily dump
+    volumes:
+      - ./backups:/backups:z
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        while true; do
+          now=$$(date -u +%s)
+          today=$$(date -u +%Y-%m-%d)
+          next=$$(date -u -d "$$today $$BACKUP_HOUR:00:00" +%s)
+          [ "$$next" -le "$$now" ] && next=$$((next + 86400))
+          echo "next backup in $$((next - now))s"
+          sleep $$((next - now))
+          f=/backups/inventory-$$(date -u +%Y%m%d-%H%M%S).sql.gz
+          if pg_dump --no-owner | gzip > "$$f.tmp"; then
+            mv "$$f.tmp" "$$f"; echo "wrote $$f"
+          else
+            echo "backup FAILED" >&2
+          fi
+          ls -1t /backups/inventory-*.sql.gz 2>/dev/null | tail -n +$$((BACKUP_KEEP + 1)) | xargs -r rm -f
+        done
+    mem_limit: 64m
+
+volumes:
+  db-data:

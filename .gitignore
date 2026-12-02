@@ -7,3 +7,4 @@ app/.flutter-plugins*
 # env
 .env
 deploy/.env
+deploy/backups/

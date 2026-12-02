@@ -1,0 +1,17 @@
+# Caddy reverse proxy with automatic Let's Encrypt TLS.
+# HTTPS is required: browsers only allow camera access (barcode scanning in the
+# web app) on secure origins. Point DNS for the name below at this machine and
+# open ports 80 and 443.
+#
+#   caddy run --config deploy/Caddyfile.example
+inventory.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8080
+}
+
+# LAN-only without a public domain: let Caddy issue a certificate from its own
+# local CA (install its root certificate on your devices):
+# inventory.lan {
+# 	tls internal
+# 	reverse_proxy 127.0.0.1:8080
+# }
