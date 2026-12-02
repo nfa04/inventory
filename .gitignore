@@ -1,0 +1,9 @@
+# Rust
+server/target/
+# Flutter
+app/.dart_tool/
+app/build/
+app/.flutter-plugins*
+# env
+.env
+deploy/.env
