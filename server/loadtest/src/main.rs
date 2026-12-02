@@ -40,20 +40,31 @@ struct Args {
 impl Args {
     fn parse() -> Result<Args> {
         let mut it = std::env::args().skip(1);
-        let cmd = it.next().context("usage: inventory-loadtest <seed|steady|coldpull|login|lookup> [--key value]...")?;
+        let cmd = it.next().context(
+            "usage: inventory-loadtest <seed|steady|coldpull|login|lookup> [--key value]...",
+        )?;
         let mut kv = HashMap::new();
         while let Some(k) = it.next() {
-            let k = k.strip_prefix("--").with_context(|| format!("unexpected arg {k}"))?.to_string();
+            let k = k
+                .strip_prefix("--")
+                .with_context(|| format!("unexpected arg {k}"))?
+                .to_string();
             let v = it.next().with_context(|| format!("--{k} needs a value"))?;
             kv.insert(k, v);
         }
         Ok(Args { cmd, kv })
     }
     fn str(&self, k: &str, default: &str) -> String {
-        self.kv.get(k).cloned().unwrap_or_else(|| default.to_string())
+        self.kv
+            .get(k)
+            .cloned()
+            .unwrap_or_else(|| default.to_string())
     }
     fn num<T: std::str::FromStr>(&self, k: &str, default: T) -> T {
-        self.kv.get(k).and_then(|v| v.parse().ok()).unwrap_or(default)
+        self.kv
+            .get(k)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
     }
 }
 
@@ -72,7 +83,10 @@ impl Stats {
     fn print(&self, wall: Duration) {
         let mut labels: Vec<_> = self.lat.keys().copied().collect();
         labels.sort();
-        println!("{:<14}{:>8}{:>8}{:>9}{:>9}{:>9}{:>9}{:>9}{:>12}", "endpoint", "n", "err", "req/s", "p50ms", "p95ms", "p99ms", "maxms", "MB recv");
+        println!(
+            "{:<14}{:>8}{:>8}{:>9}{:>9}{:>9}{:>9}{:>9}{:>12}",
+            "endpoint", "n", "err", "req/s", "p50ms", "p95ms", "p99ms", "maxms", "MB recv"
+        );
         for l in labels {
             let mut v = self.lat[l].clone();
             v.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -108,7 +122,9 @@ fn proc_kb(pid: u32, key: &str) -> u64 {
     std::fs::read_to_string(format!("/proc/{pid}/status"))
         .ok()
         .and_then(|s| {
-            s.lines().find(|l| l.starts_with(key)).and_then(|l| l.split_whitespace().nth(1).and_then(|n| n.parse().ok()))
+            s.lines()
+                .find(|l| l.starts_with(key))
+                .and_then(|l| l.split_whitespace().nth(1).and_then(|n| n.parse().ok()))
         })
         .unwrap_or(0)
 }
@@ -125,7 +141,13 @@ impl RssSampler {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
         });
-        RssSampler { stop, peak_kb, start_kb, pid, handle }
+        RssSampler {
+            stop,
+            peak_kb,
+            start_kb,
+            pid,
+            handle,
+        }
     }
     async fn finish(self, label: &str) {
         self.stop.store(true, Ordering::Relaxed);
@@ -159,8 +181,16 @@ struct Api {
 
 impl Api {
     fn new(base: &str, gzip: bool) -> Result<Api> {
-        let c = Client::builder().gzip(gzip).pool_max_idle_per_host(64).timeout(Duration::from_secs(60)).build()?;
-        Ok(Api { c, base: base.trim_end_matches('/').to_string(), stats: Arc::default() })
+        let c = Client::builder()
+            .gzip(gzip)
+            .pool_max_idle_per_host(64)
+            .timeout(Duration::from_secs(60))
+            .build()?;
+        Ok(Api {
+            c,
+            base: base.trim_end_matches('/').to_string(),
+            stats: Arc::default(),
+        })
     }
 
     async fn call(&self, label: &'static str, rb: reqwest::RequestBuilder) -> Result<Value> {
@@ -170,7 +200,11 @@ impl Api {
             Ok(r) => {
                 let ok = r.status().is_success();
                 match r.bytes().await {
-                    Ok(b) => (ok, serde_json::from_slice::<Value>(&b).unwrap_or(Value::Null), b.len() as u64),
+                    Ok(b) => (
+                        ok,
+                        serde_json::from_slice::<Value>(&b).unwrap_or(Value::Null),
+                        b.len() as u64,
+                    ),
                     Err(_) => (false, Value::Null, 0),
                 }
             }
@@ -190,17 +224,38 @@ impl Api {
 
     async fn login(&self, user: &str) -> Result<String> {
         let b = self
-            .call("login", self.c.post(format!("{}/api/auth/login", self.base)).json(&json!({"username": user, "password": PASSWORD})))
+            .call(
+                "login",
+                self.c
+                    .post(format!("{}/api/auth/login", self.base))
+                    .json(&json!({"username": user, "password": PASSWORD})),
+            )
             .await?;
         Ok(b["token"].as_str().context("no token")?.to_string())
     }
 
     async fn push(&self, token: &str, ops: Vec<Value>) -> Result<Value> {
-        self.call("push", self.c.post(format!("{}/api/sync/push", self.base)).bearer_auth(token).json(&json!({ "ops": ops }))).await
+        self.call(
+            "push",
+            self.c
+                .post(format!("{}/api/sync/push", self.base))
+                .bearer_auth(token)
+                .json(&json!({ "ops": ops })),
+        )
+        .await
     }
 
     async fn pull(&self, token: &str, since: i64, limit: i64) -> Result<Value> {
-        self.call("pull", self.c.get(format!("{}/api/sync/pull?since={since}&limit={limit}", self.base)).bearer_auth(token)).await
+        self.call(
+            "pull",
+            self.c
+                .get(format!(
+                    "{}/api/sync/pull?since={since}&limit={limit}",
+                    self.base
+                ))
+                .bearer_auth(token),
+        )
+        .await
     }
 }
 
@@ -239,8 +294,12 @@ fn check_results(resp: &Value, n: usize, allow_rejected: bool) -> Result<usize> 
 async fn seed(a: &Args) -> Result<()> {
     let api = Api::new(&a.str("base", "http://127.0.0.1:18080"), false)?;
     let user = a.str("user", "h0u0");
-    let (nloc, nprod, nitem, nadj): (usize, usize, usize, usize) =
-        (a.num("locs", 200), a.num("products", 3000), a.num("items", 10000), a.num("adjs", 50000));
+    let (nloc, nprod, nitem, nadj): (usize, usize, usize, usize) = (
+        a.num("locs", 200),
+        a.num("products", 3000),
+        a.num("items", 10000),
+        a.num("adjs", 50000),
+    );
     let hhn: usize = a.num("hh", 0);
     let token = api.login(&user).await?;
     let mut rng = StdRng::from_os_rng();
@@ -263,7 +322,11 @@ async fn seed(a: &Args) -> Result<()> {
 
     for i in 0..nloc {
         let id = Uuid::now_v7().to_string();
-        let parent = if i < 10 || st.locations.is_empty() { Value::Null } else { json!(st.locations[rng.random_range(0..st.locations.len())]) };
+        let parent = if i < 10 || st.locations.is_empty() {
+            Value::Null
+        } else {
+            json!(st.locations[rng.random_range(0..st.locations.len())])
+        };
         ops.push(op("location", "upsert", json!({"id": id, "parent_id": parent, "name": format!("Loc {hhn}-{i}"),
             "code": format!("INVLOC:{hhn}{i:05}"), "sort": i, "updated_at": now_ts(), "deleted_at": null})));
         st.locations.push(id);
@@ -288,17 +351,33 @@ async fn seed(a: &Args) -> Result<()> {
     }
     flush!(true); // items must exist before adjustments
     for _ in 0..nadj {
-        ops.push(op("adjustment", "create", json!({"id": Uuid::now_v7().to_string(),
+        ops.push(op(
+            "adjustment",
+            "create",
+            json!({"id": Uuid::now_v7().to_string(),
             "item_id": st.items[rng.random_range(0..st.items.len())],
-            "delta": (rng.random_range(-3..=6) as f64) * 0.5, "at": now_ts()})));
+            "delta": (rng.random_range(-3..=6) as f64) * 0.5, "at": now_ts()}),
+        ));
         flush!(false);
     }
     flush!(true);
-    println!("seeded household {hhn} as {user}: {} locs, {} products, {} items, {nadj} adjustments; {total} ops in {:.1}s", nloc, nprod, nitem, t0.elapsed().as_secs_f64());
+    println!(
+        "seeded household {hhn} as {user}: {} locs, {} products, {} items, {nadj} adjustments; {total} ops in {:.1}s",
+        nloc,
+        nprod,
+        nitem,
+        t0.elapsed().as_secs_f64()
+    );
     let mut s = api.stats.lock().unwrap();
     if let Some(v) = s.lat.get_mut("push") {
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        println!("push batch(200) latency: p50={:.0}ms p95={:.0}ms max={:.0}ms n={}", v[v.len() / 2], v[v.len() * 95 / 100], v[v.len() - 1], v.len());
+        println!(
+            "push batch(200) latency: p50={:.0}ms p95={:.0}ms max={:.0}ms n={}",
+            v[v.len() / 2],
+            v[v.len() * 95 / 100],
+            v[v.len() - 1],
+            v.len()
+        );
     }
     drop(s);
     std::fs::write(a.str("state", "state/state.json"), serde_json::to_vec(&st)?)?;
@@ -328,7 +407,10 @@ async fn mkusers(a: &Args) -> Result<()> {
 type Rows = HashMap<(usize, String), (i64, u64)>; // (table, id) -> (rev, content hash)
 
 fn absorb(rows: &mut Rows, page: &Value) -> Result<()> {
-    for (ti, key) in ["locations", "products", "items", "adjustments"].iter().enumerate() {
+    for (ti, key) in ["locations", "products", "items", "adjustments"]
+        .iter()
+        .enumerate()
+    {
         for r in page[key].as_array().context("missing table")? {
             let id = r["id"].as_str().context("no id")?.to_string();
             let rev = r["rev"].as_i64().context("no rev")?;
@@ -341,7 +423,13 @@ fn absorb(rows: &mut Rows, page: &Value) -> Result<()> {
 }
 
 /// Pull until has_more is false. Returns (new since, rows seen).
-async fn pull_all(api: &Api, token: &str, mut since: i64, limit: i64, rows: Option<&mut Rows>) -> Result<(i64, usize)> {
+async fn pull_all(
+    api: &Api,
+    token: &str,
+    mut since: i64,
+    limit: i64,
+    rows: Option<&mut Rows>,
+) -> Result<(i64, usize)> {
     let mut count = 0;
     let mut rows = rows;
     loop {
@@ -353,7 +441,9 @@ async fn pull_all(api: &Api, token: &str, mut since: i64, limit: i64, rows: Opti
         for k in ["locations", "products", "items", "adjustments"] {
             count += page[k].as_array().map_or(0, |v| v.len());
             for r in page[k].as_array().into_iter().flatten() {
-                if r["rev"].as_i64().unwrap_or(i64::MAX) > next || r["rev"].as_i64().unwrap_or(0) <= since {
+                if r["rev"].as_i64().unwrap_or(i64::MAX) > next
+                    || r["rev"].as_i64().unwrap_or(0) <= since
+                {
                     bail!("row rev outside (since, next_since]");
                 }
             }
@@ -369,7 +459,10 @@ async fn pull_all(api: &Api, token: &str, mut since: i64, limit: i64, rows: Opti
 }
 
 async fn coldpull(a: &Args) -> Result<()> {
-    let api = Api::new(&a.str("base", "http://127.0.0.1:18080"), a.num("gzip", 0) == 1)?;
+    let api = Api::new(
+        &a.str("base", "http://127.0.0.1:18080"),
+        a.num("gzip", 0) == 1,
+    )?;
     let token = api.login(&a.str("user", "h0u0")).await?;
     let rss = maybe_rss(a);
     for limit in [500i64, 1000] {
@@ -377,7 +470,10 @@ async fn coldpull(a: &Args) -> Result<()> {
             api.stats.lock().unwrap().lat.remove("pull");
             let t = Instant::now();
             let (since, count) = pull_all(&api, &token, 0, limit, None).await?;
-            println!("cold pull limit={limit}: {count} rows, final rev {since}, total {:.2}s", t.elapsed().as_secs_f64());
+            println!(
+                "cold pull limit={limit}: {count} rows, final rev {since}, total {:.2}s",
+                t.elapsed().as_secs_f64()
+            );
         }
     }
     api.stats.lock().unwrap().print(Duration::from_secs(1));
@@ -396,7 +492,10 @@ struct Device {
 }
 
 async fn steady(a: &Args) -> Result<()> {
-    let api = Api::new(&a.str("base", "http://127.0.0.1:18080"), a.num("gzip", 0) == 1)?;
+    let api = Api::new(
+        &a.str("base", "http://127.0.0.1:18080"),
+        a.num("gzip", 0) == 1,
+    )?;
     let ndev: usize = a.num("devices", 20);
     let secs: u64 = a.num("secs", 60);
     let tracked: usize = a.num("tracked", 4);
@@ -411,10 +510,24 @@ async fn steady(a: &Args) -> Result<()> {
     let mut devices = Vec::new();
     for i in 0..ndev {
         let mut rows = Rows::new();
-        let (since, _) = pull_all(&api, &tokens[i % 3], 0, 1000, if i < tracked { Some(&mut rows) } else { None }).await?;
-        devices.push(Device { token: tokens[i % 3].clone(), since, rows });
+        let (since, _) = pull_all(
+            &api,
+            &tokens[i % 3],
+            0,
+            1000,
+            if i < tracked { Some(&mut rows) } else { None },
+        )
+        .await?;
+        devices.push(Device {
+            token: tokens[i % 3].clone(),
+            since,
+            rows,
+        });
     }
-    println!("initial sync of {ndev} devices: {:.1}s", t.elapsed().as_secs_f64());
+    println!(
+        "initial sync of {ndev} devices: {:.1}s",
+        t.elapsed().as_secs_f64()
+    );
     api.stats.lock().unwrap().lat.clear();
     api.stats.lock().unwrap().errors.clear();
     api.stats.lock().unwrap().bytes.clear();
@@ -426,7 +539,8 @@ async fn steady(a: &Args) -> Result<()> {
     let wall = Instant::now();
     let mut handles = Vec::new();
     for (i, mut dev) in devices.into_iter().enumerate() {
-        let (api, st, ops_sent, rejected) = (api.clone(), st.clone(), ops_sent.clone(), rejected.clone());
+        let (api, st, ops_sent, rejected) =
+            (api.clone(), st.clone(), ops_sent.clone(), rejected.clone());
         let track = i < tracked;
         handles.push(tokio::spawn(async move {
             let mut rng = StdRng::from_os_rng();
@@ -440,7 +554,10 @@ async fn steady(a: &Args) -> Result<()> {
                 match api.push(&dev.token, ops).await {
                     Ok(r) => {
                         ops_sent.fetch_add(n as u64, Ordering::Relaxed);
-                        rejected.fetch_add(check_results(&r, n, true).unwrap_or(0) as u64, Ordering::Relaxed);
+                        rejected.fetch_add(
+                            check_results(&r, n, true).unwrap_or(0) as u64,
+                            Ordering::Relaxed,
+                        );
                     }
                     Err(e) => eprintln!("push error: {e}"),
                 }
@@ -460,7 +577,12 @@ async fn steady(a: &Args) -> Result<()> {
     }
     let wall = wall.elapsed();
     let ops = ops_sent.load(Ordering::Relaxed);
-    println!("steady: {ndev} devices, {:.1}s, {ops} ops pushed ({:.1} ops/s), {} rejected (expected: stale refs/dup codes)", wall.as_secs_f64(), ops as f64 / wall.as_secs_f64(), rejected.load(Ordering::Relaxed));
+    println!(
+        "steady: {ndev} devices, {:.1}s, {ops} ops pushed ({:.1} ops/s), {} rejected (expected: stale refs/dup codes)",
+        wall.as_secs_f64(),
+        ops as f64 / wall.as_secs_f64(),
+        rejected.load(Ordering::Relaxed)
+    );
     api.stats.lock().unwrap().print(wall);
     if let Some(r) = rss {
         r.finish("steady").await;
@@ -475,8 +597,15 @@ async fn steady(a: &Args) -> Result<()> {
         pull_all(&api, &dev.token, 0, 1000, Some(&mut fresh)).await?;
         let missing = fresh.keys().filter(|k| !dev.rows.contains_key(*k)).count();
         let extra = dev.rows.keys().filter(|k| !fresh.contains_key(*k)).count();
-        let differ = fresh.iter().filter(|(k, v)| dev.rows.get(*k).is_some_and(|d| d != *v)).count();
-        println!("device {i}: continuous rows={} fresh rows={} missing={missing} extra={extra} differing={differ}", dev.rows.len(), fresh.len());
+        let differ = fresh
+            .iter()
+            .filter(|(k, v)| dev.rows.get(*k).is_some_and(|d| d != *v))
+            .count();
+        println!(
+            "device {i}: continuous rows={} fresh rows={} missing={missing} extra={extra} differing={differ}",
+            dev.rows.len(),
+            fresh.len()
+        );
         bad += missing + extra + differ;
     }
     if bad == 0 {
@@ -491,27 +620,47 @@ async fn steady(a: &Args) -> Result<()> {
 fn random_op(rng: &mut StdRng, st: &mut State) -> Value {
     let r = rng.random_range(0..100);
     match r {
-        0..=44 => op("adjustment", "create", json!({"id": Uuid::now_v7().to_string(),
-            "item_id": st.items.choose(rng).unwrap(), "delta": (rng.random_range(-4..=6) as f64) * 0.25, "at": now_ts()})),
+        0..=44 => op(
+            "adjustment",
+            "create",
+            json!({"id": Uuid::now_v7().to_string(),
+            "item_id": st.items.choose(rng).unwrap(), "delta": (rng.random_range(-4..=6) as f64) * 0.25, "at": now_ts()}),
+        ),
         45..=79 => {
             // upsert: mostly existing items (edit), sometimes a new one
             let new = rng.random_range(0..5) == 0;
-            let id = if new { Uuid::now_v7().to_string() } else { st.items.choose(rng).unwrap().clone() };
+            let id = if new {
+                Uuid::now_v7().to_string()
+            } else {
+                st.items.choose(rng).unwrap().clone()
+            };
             if new {
                 st.items.push(id.clone());
             }
-            op("item", "upsert", json!({"id": id, "product_id": st.products.choose(rng).unwrap().0,
+            op(
+                "item",
+                "upsert",
+                json!({"id": id, "product_id": st.products.choose(rng).unwrap().0,
                 "location_id": st.locations.choose(rng).unwrap(), "unit": "pcs", "expires_on": "2027-06-01",
-                "note": "edited under load", "updated_at": now_ts(), "deleted_at": null}))
+                "note": "edited under load", "updated_at": now_ts(), "deleted_at": null}),
+            )
         }
         80..=86 => {
             let new = rng.random_range(0..3) == 0;
-            let id = if new { Uuid::now_v7().to_string() } else { st.locations.choose(rng).unwrap().clone() };
+            let id = if new {
+                Uuid::now_v7().to_string()
+            } else {
+                st.locations.choose(rng).unwrap().clone()
+            };
             if new {
                 st.locations.push(id.clone());
             }
-            op("location", "upsert", json!({"id": id, "parent_id": null, "name": format!("Loc edit {}", rng.random_range(0..1000)),
-                "code": null, "sort": rng.random_range(0..50), "updated_at": now_ts(), "deleted_at": null}))
+            op(
+                "location",
+                "upsert",
+                json!({"id": id, "parent_id": null, "name": format!("Loc edit {}", rng.random_range(0..1000)),
+                "code": null, "sort": rng.random_range(0..50), "updated_at": now_ts(), "deleted_at": null}),
+            )
         }
         87..=93 => {
             let new = rng.random_range(0..3) == 0;
@@ -523,10 +672,18 @@ fn random_op(rng: &mut StdRng, st: &mut State) -> Value {
             } else {
                 st.products.choose(rng).unwrap().clone()
             };
-            op("product", "upsert", json!({"id": id, "barcode": bc, "name": format!("Product edit {}", rng.random_range(0..1000)),
-                "brand": "LoadBrand", "default_unit": "pcs", "source": "manual", "updated_at": now_ts(), "deleted_at": null}))
+            op(
+                "product",
+                "upsert",
+                json!({"id": id, "barcode": bc, "name": format!("Product edit {}", rng.random_range(0..1000)),
+                "brand": "LoadBrand", "default_unit": "pcs", "source": "manual", "updated_at": now_ts(), "deleted_at": null}),
+            )
         }
-        _ => op("item", "delete", json!({"id": st.items.choose(rng).unwrap(), "updated_at": now_ts()})),
+        _ => op(
+            "item",
+            "delete",
+            json!({"id": st.items.choose(rng).unwrap(), "updated_at": now_ts()}),
+        ),
     }
 }
 
@@ -544,8 +701,16 @@ async fn login_burst(a: &Args) -> Result<()> {
     let probe = tokio::spawn(async move {
         while !p_stop.load(Ordering::Relaxed) {
             let t = Instant::now();
-            let _ = p_api.c.get(format!("{}/healthz", p_api.base)).send().await.and_then(|r| r.error_for_status());
-            p_lat.lock().unwrap().push(t.elapsed().as_secs_f64() * 1000.0);
+            let _ = p_api
+                .c
+                .get(format!("{}/healthz", p_api.base))
+                .send()
+                .await
+                .and_then(|r| r.error_for_status());
+            p_lat
+                .lock()
+                .unwrap()
+                .push(t.elapsed().as_secs_f64() * 1000.0);
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     });
@@ -569,7 +734,13 @@ async fn login_burst(a: &Args) -> Result<()> {
     api.stats.lock().unwrap().print(wall);
     let mut v = probe_lat.lock().unwrap().clone();
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    println!("healthz probe during bursts: n={} p50={:.1}ms p99={:.1}ms max={:.1}ms", v.len(), v[v.len() / 2], v[v.len() * 99 / 100], v[v.len() - 1]);
+    println!(
+        "healthz probe during bursts: n={} p50={:.1}ms p99={:.1}ms max={:.1}ms",
+        v.len(),
+        v[v.len() / 2],
+        v[v.len() * 99 / 100],
+        v[v.len() - 1]
+    );
     if let Some(r) = rss {
         r.finish("login").await;
     }
@@ -595,7 +766,15 @@ async fn lookup(a: &Args) -> Result<()> {
             let mut rng = StdRng::from_os_rng();
             while Instant::now() < deadline {
                 let (_, bc) = st.products.choose(&mut rng).unwrap();
-                match api.call("lookup", api.c.get(format!("{}/api/products/lookup/{bc}", api.base)).bearer_auth(&token)).await {
+                match api
+                    .call(
+                        "lookup",
+                        api.c
+                            .get(format!("{}/api/products/lookup/{bc}", api.base))
+                            .bearer_auth(&token),
+                    )
+                    .await
+                {
                     Ok(v) if v["found"] == true => {}
                     Ok(v) => eprintln!("lookup miss: {v}"),
                     Err(e) => eprintln!("{e}"),
