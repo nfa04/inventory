@@ -97,7 +97,7 @@ Server rules (all ops are applied **in order, in one transaction per request**):
 4. **adjustment create** is idempotent by `id`: if an adjustment with that id already exists, the result is `ok` with no effect. Otherwise:
    - Insert the adjustment (`user_id` = caller).
    - Apply `items.quantity += delta`.
-   - Bump the item's `rev` and `updated_at = now()`.
+   - Bump the item's `rev` only. **Do NOT touch `items.updated_at`.** `updated_at` is purely the client clock of the last field edit, so LWW compares client timestamps only and a server clock never makes a device's later edit lose.
    - If the item does not exist or is not in the household, the result is `rejected` with `code: "item_missing"`.
 5. **Product barcode merge.** Suppose a product upsert inserts a new id whose barcode equals that of a non-deleted product with a different id. Then:
    - The new row is stored with `deleted_at = now()` and `merged_into = <existing id>`.
@@ -126,10 +126,12 @@ Sync runs on app start, when connectivity returns, every 60 s in the foreground,
 
 Local writes apply to the local DB immediately (optimistically), with the outbox entry added in the **same transaction**. For adjustments, the client also applies the delta to its local `items.quantity`. When pulled rows arrive, they overwrite local values. Pulled values already include every pushed adjustment, because push always runs before pull.
 
+**Pending local edits win over pulled rows.** If a pulled row has an un-pushed outbox `upsert` or `delete` for the same id (one created during the sync), the client keeps its local field values and only updates `rev`. For items, the client sets `quantity = pulled.quantity + sum(un-pushed local adjustment deltas)`. The next push resolves the row via LWW.
+
 ## Health & about
 `GET /healthz` returns `200 "ok"` (no auth).
 
 `GET /api/about` (no auth) returns `{ "name":"home-inventory", "version":"<crate version>", "license":"AGPL-3.0-or-later", "source_url":"<SOURCE_URL env>" }`. This is the AGPL §13 source offer, and the app links to it from Settings → About.
 
 ## Server configuration (env)
-`DATABASE_URL` (required), `BIND` (default `0.0.0.0:8080`), `WEB_DIR` (default `./web`; the server serves files and falls back to `index.html` for non-`/api` paths), `OFF_ENABLED` (default `true`), `ADMIN_BOOTSTRAP_USER`, `ADMIN_BOOTSTRAP_PASSWORD`, `HOUSEHOLD_NAME`, `SOURCE_URL`, `RUST_LOG`.
+`DATABASE_URL` (required), `BIND` (default `0.0.0.0:8080`), `WEB_DIR` (default `./web`; the server serves files and falls back to `index.html` for non-`/api` paths), `OFF_ENABLED` (default `true`), `OFF_BASE_URL` (default `https://world.openfoodfacts.org`, overridable for tests), `ADMIN_BOOTSTRAP_USER`, `ADMIN_BOOTSTRAP_PASSWORD`, `HOUSEHOLD_NAME`, `SOURCE_URL`, `RUST_LOG`.
