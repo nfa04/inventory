@@ -2,10 +2,30 @@
 use home_inventory_server::{AppState, config::Config, db, router};
 use tracing_subscriber::EnvFilter;
 
+/// glibc raises its mmap threshold dynamically (up to 32 MiB) after freeing a
+/// big block, so later multi-MiB buffers (Argon2's 19 MiB) come from the heap
+/// and are never returned: a login burst left the process ~60 MiB heavier
+/// forever. Pinning the threshold keeps big buffers mmap'ed, so they go back to
+/// the OS on free. (Same as MALLOC_MMAP_THRESHOLD_=262144 in the environment.)
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn tune_malloc() {
+    // SAFETY: mallopt only sets allocator tunables; called once before any threads exist.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 256 * 1024);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 1024 * 1024);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn tune_malloc() {}
+
 fn main() -> anyhow::Result<()> {
+    tune_malloc();
     // Two worker threads are plenty and keep memory low.
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        // Argon2 (max 2 at once) and static-file reads; bounds thread stacks and malloc arenas.
+        .max_blocking_threads(4)
         .enable_all()
         .build()?
         .block_on(run())

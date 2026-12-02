@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Push/pull logic for the offline-first sync protocol (see docs/CONTRACT.md).
 
+use std::{collections::HashMap, sync::{Arc, OnceLock}};
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sqlx::{Acquire, AssertSqlSafe, PgConnection, PgPool};
@@ -84,39 +86,71 @@ pub async fn push(pool: &PgPool, user: &AuthUser, ops: Vec<Op>) -> AppResult<Pus
     if ops.len() > MAX_OPS_PER_PUSH {
         return Err(AppError::Validation(format!("at most {MAX_OPS_PER_PUSH} ops per push")));
     }
+    // Queue for the household here, BEFORE taking a pool connection, so pushes
+    // waiting on each other do not hold connections that pulls need. The
+    // Postgres advisory lock below stays the real (cross-process) guarantee.
+    let _local = household_gate(user.household_id).lock_owned().await;
     let mut tx = pool.begin().await?;
     // Must come before any nextval(): see db::lock_household.
     db::lock_household(&mut tx, user.household_id).await?;
 
     let mut results = Vec::with_capacity(ops.len());
     for op in ops {
-        let mut savepoint = (&mut *tx).begin().await?;
-        let outcome = apply_op(&mut savepoint, user, &op).await;
-        let result = match outcome {
-            Ok(Outcome::Ok) => {
-                savepoint.commit().await?; // releases the savepoint
-                OpResult { op_id: op.op_id, status: "ok", code: None, message: None, merged_into: None }
+        let Op { op_id, entity, kind, data } = op;
+        let result = if needs_savepoint(&entity, &kind) {
+            let mut savepoint = (&mut *tx).begin().await?;
+            let outcome = apply_op(&mut savepoint, user, &entity, &kind, data).await;
+            match outcome {
+                Ok(outcome) => {
+                    savepoint.commit().await?; // releases the savepoint
+                    ok_result(op_id, outcome)
+                }
+                Err(OpFail::Reject { code, message }) => {
+                    savepoint.rollback().await?;
+                    rejected(op_id, code, message)
+                }
+                Err(OpFail::Db(e)) if is_unique_violation(&e) => {
+                    // A race we did not pre-check; treat as the only unique index
+                    // clients can trip: location code (or product barcode).
+                    savepoint.rollback().await?;
+                    rejected(op_id, "code_conflict", "a unique value is already in use".into())
+                }
+                Err(OpFail::Db(e)) => return Err(e.into()), // dropping tx rolls everything back
             }
-            Ok(Outcome::Merged(target)) => {
-                savepoint.commit().await?;
-                OpResult { op_id: op.op_id, status: "merged", code: None, message: None, merged_into: Some(target) }
+        } else {
+            // These ops reject only BEFORE their first write and cannot hit a
+            // unique violation, so a savepoint (2 round trips) buys nothing.
+            match apply_op(&mut tx, user, &entity, &kind, data).await {
+                Ok(outcome) => ok_result(op_id, outcome),
+                Err(OpFail::Reject { code, message }) => rejected(op_id, code, message),
+                Err(OpFail::Db(e)) => return Err(e.into()),
             }
-            Err(OpFail::Reject { code, message }) => {
-                savepoint.rollback().await?;
-                rejected(op.op_id, code, message)
-            }
-            Err(OpFail::Db(e)) if is_unique_violation(&e) => {
-                // A race we did not pre-check; treat as the only unique index
-                // clients can trip: location code (or product barcode).
-                savepoint.rollback().await?;
-                rejected(op.op_id, "code_conflict", "a unique value is already in use".into())
-            }
-            Err(OpFail::Db(e)) => return Err(e.into()), // dropping tx rolls everything back
         };
         results.push(result);
     }
     tx.commit().await?;
     Ok(PushResponse { results })
+}
+
+/// In-process FIFO gate per household (see `push`).
+fn household_gate(household_id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
+    static GATES: OnceLock<std::sync::Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let mut gates = GATES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    gates.entry(household_id).or_default().clone()
+}
+
+/// Only location and product upserts can fail after they started writing
+/// (unique code/barcode index, multi-statement merge); everything else
+/// validates first and writes last.
+fn needs_savepoint(entity: &str, kind: &str) -> bool {
+    kind == "upsert" && (entity == "location" || entity == "product")
+}
+
+fn ok_result(op_id: String, outcome: Outcome) -> OpResult {
+    match outcome {
+        Outcome::Ok => OpResult { op_id, status: "ok", code: None, message: None, merged_into: None },
+        Outcome::Merged(target) => OpResult { op_id, status: "merged", code: None, message: None, merged_into: Some(target) },
+    }
 }
 
 fn rejected(op_id: String, code: &'static str, message: String) -> OpResult {
@@ -127,9 +161,8 @@ fn is_unique_violation(e: &sqlx::Error) -> bool {
     e.as_database_error().is_some_and(|d| d.is_unique_violation())
 }
 
-async fn apply_op(conn: &mut PgConnection, user: &AuthUser, op: &Op) -> OpOutcome {
-    let data = op.data.clone();
-    match (op.entity.as_str(), op.kind.as_str()) {
+async fn apply_op(conn: &mut PgConnection, user: &AuthUser, entity: &str, kind: &str, data: Value) -> OpOutcome {
+    match (entity, kind) {
         ("location", "upsert") => upsert_location(conn, user, parse(data)?).await,
         ("product", "upsert") => upsert_product(conn, user, parse(data)?).await,
         ("item", "upsert") => upsert_item(conn, user, parse(data)?).await,
@@ -137,7 +170,7 @@ async fn apply_op(conn: &mut PgConnection, user: &AuthUser, op: &Op) -> OpOutcom
         ("product", "delete") => delete_row(conn, user, "products", parse(data)?).await,
         ("item", "delete") => delete_row(conn, user, "items", parse(data)?).await,
         ("adjustment", "create") => create_adjustment(conn, user, parse(data)?).await,
-        _ => reject("validation", format!("unsupported op {}/{}", op.entity, op.kind)),
+        _ => reject("validation", format!("unsupported op {entity}/{kind}")),
     }
 }
 
@@ -184,13 +217,11 @@ async fn delete_row(conn: &mut PgConnection, user: &AuthUser, table: &str, d: De
     if d.updated_at < stored {
         return Ok(Outcome::Ok);
     }
-    let rev = db::next_rev(conn).await?;
     sqlx::query(AssertSqlSafe(format!(
-        "UPDATE {table} SET deleted_at = COALESCE(deleted_at, now()), updated_at = $2, rev = $3 WHERE id = $1"
+        "UPDATE {table} SET deleted_at = COALESCE(deleted_at, now()), updated_at = $2, rev = nextval('change_seq') WHERE id = $1"
     )))
     .bind(d.id)
     .bind(d.updated_at)
-    .bind(rev)
     .execute(conn)
     .await?;
     Ok(Outcome::Ok)
@@ -253,14 +284,14 @@ async fn upsert_location(conn: &mut PgConnection, user: &AuthUser, l: LocationIn
         }
     }
 
-    let rev = db::next_rev(conn).await?;
+    // nextval is inlined: one round trip instead of two (the household lock is held).
     let sql = if existing.is_some() {
         "UPDATE locations SET parent_id = $3, name = $4, code = $5, sort = $6,
-                updated_at = $7, deleted_at = $8, rev = $9
+                updated_at = $7, deleted_at = $8, rev = nextval('change_seq')
          WHERE id = $1 AND household_id = $2"
     } else {
         "INSERT INTO locations (id, household_id, parent_id, name, code, sort, updated_at, deleted_at, rev)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, nextval('change_seq'))"
     };
     sqlx::query(sql)
         .bind(l.id)
@@ -271,7 +302,6 @@ async fn upsert_location(conn: &mut PgConnection, user: &AuthUser, l: LocationIn
         .bind(l.sort)
         .bind(l.updated_at)
         .bind(l.deleted_at)
-        .bind(rev)
         .execute(conn)
         .await?;
     Ok(Outcome::Ok)
@@ -377,7 +407,6 @@ async fn upsert_product(conn: &mut PgConnection, user: &AuthUser, p: ProductIn) 
         _ => None,
     };
 
-    let rev = db::next_rev(conn).await?;
     let fields = ProductFields { name, barcode, default_unit, source };
     let exists = existing.is_some();
     match holder {
@@ -386,10 +415,10 @@ async fn upsert_product(conn: &mut PgConnection, user: &AuthUser, p: ProductIn) 
         // whose barcode was edited to a taken value (we merge rather than
         // lose the edit).
         Some(target) => {
-            save_product(conn, hh, exists, &p, &fields, rev, Some(target)).await?;
+            save_product(conn, hh, exists, &p, &fields, Some(target)).await?;
             // nextval is evaluated per row; we still hold the household lock.
             sqlx::query(
-                "UPDATE items SET product_id = $1, rev = nextval('change_seq'), updated_at = now()
+                "UPDATE items SET product_id = $1, rev = nextval('change_seq')
                  WHERE product_id = $2 AND household_id = $3",
             )
             .bind(target)
@@ -400,7 +429,7 @@ async fn upsert_product(conn: &mut PgConnection, user: &AuthUser, p: ProductIn) 
             Ok(Outcome::Merged(target))
         }
         None => {
-            save_product(conn, hh, exists, &p, &fields, rev, None).await?;
+            save_product(conn, hh, exists, &p, &fields, None).await?;
             Ok(Outcome::Ok)
         }
     }
@@ -421,19 +450,18 @@ async fn save_product(
     exists: bool,
     p: &ProductIn,
     f: &ProductFields,
-    rev: i64,
     merged_into: Option<Uuid>,
 ) -> sqlx::Result<()> {
     // A merged product is a tombstone: deleted_at = now().
     let deleted_at = if merged_into.is_some() { Some(OffsetDateTime::now_utc()) } else { p.deleted_at };
     let sql = if exists {
         "UPDATE products SET barcode = $3, name = $4, brand = $5, image_url = $6, default_unit = $7,
-                source = $8, merged_into = $9, updated_at = $10, deleted_at = $11, rev = $12
+                source = $8, merged_into = $9, updated_at = $10, deleted_at = $11, rev = nextval('change_seq')
          WHERE id = $1 AND household_id = $2"
     } else {
         "INSERT INTO products (id, household_id, barcode, name, brand, image_url, default_unit,
                                source, merged_into, updated_at, deleted_at, rev)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)"
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, nextval('change_seq'))"
     };
     sqlx::query(sql)
         .bind(p.id)
@@ -447,7 +475,6 @@ async fn save_product(
         .bind(merged_into)
         .bind(p.updated_at)
         .bind(deleted_at)
-        .bind(rev)
         .execute(conn)
         .await?;
     Ok(())
@@ -486,29 +513,21 @@ async fn upsert_item(conn: &mut PgConnection, user: &AuthUser, i: ItemIn) -> OpO
         }
     }
 
-    let product_id = resolve_product(conn, hh, i.product_id).await?;
-    let location_ok: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND household_id = $2)",
-    )
-    .bind(i.location_id)
-    .bind(hh)
-    .fetch_one(&mut *conn)
-    .await?;
+    let (product_id, location_ok) = resolve_product(conn, hh, i.product_id, i.location_id).await?;
     if !location_ok {
         return reject("validation", "unknown location_id");
     }
 
     let unit = clean(i.unit).unwrap_or_else(|| "pcs".into());
-    let rev = db::next_rev(conn).await?;
     let sql = if existing.is_some() {
         // quantity is intentionally not touched here.
         "UPDATE items SET product_id = $3, location_id = $4, unit = $5, expires_on = $6,
-                note = $7, updated_at = $8, deleted_at = $9, rev = $10
+                note = $7, updated_at = $8, deleted_at = $9, rev = nextval('change_seq')
          WHERE id = $1 AND household_id = $2"
     } else {
         "INSERT INTO items (id, household_id, product_id, location_id, unit, expires_on, note,
                             updated_at, deleted_at, rev, quantity, added_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11)"
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, nextval('change_seq'), 0, $10)"
     };
     let mut q = sqlx::query(sql)
         .bind(i.id)
@@ -519,8 +538,7 @@ async fn upsert_item(conn: &mut PgConnection, user: &AuthUser, i: ItemIn) -> OpO
         .bind(i.expires_on)
         .bind(clean(i.note))
         .bind(i.updated_at)
-        .bind(i.deleted_at)
-        .bind(rev);
+        .bind(i.deleted_at);
     if existing.is_none() {
         q = q.bind(user.id); // added_by is always the caller, never client supplied
     }
@@ -529,19 +547,37 @@ async fn upsert_item(conn: &mut PgConnection, user: &AuthUser, i: ItemIn) -> OpO
 }
 
 /// Follow `merged_into` links so items never point at a merged-away product.
-async fn resolve_product(conn: &mut PgConnection, hh: Uuid, start: Uuid) -> Result<Uuid, OpFail> {
+/// The first lookup also checks the item's location (saves a round trip):
+/// returns (final product id, location exists in this household).
+async fn resolve_product(
+    conn: &mut PgConnection,
+    hh: Uuid,
+    start: Uuid,
+    location_id: Uuid,
+) -> Result<(Uuid, bool), OpFail> {
     let mut current = start;
-    for _ in 0..16 {
-        let row: Option<(Uuid, Option<Uuid>)> =
-            sqlx::query_as("SELECT household_id, merged_into FROM products WHERE id = $1")
-                .bind(current)
-                .fetch_optional(&mut *conn)
-                .await?;
+    let mut location_ok = false;
+    for step in 0..16 {
+        let row: Option<(Uuid, Option<Uuid>, bool)> = sqlx::query_as(
+            "SELECT household_id, merged_into,
+                    EXISTS (SELECT 1 FROM locations WHERE id = $2 AND household_id = $3)
+             FROM products WHERE id = $1",
+        )
+        .bind(current)
+        .bind(location_id)
+        .bind(hh)
+        .fetch_optional(&mut *conn)
+        .await?;
         match row {
-            Some((owner, merged_into)) if owner == hh => match merged_into {
-                Some(next) => current = next,
-                None => return Ok(current),
-            },
+            Some((owner, merged_into, loc)) if owner == hh => {
+                if step == 0 {
+                    location_ok = loc;
+                }
+                match merged_into {
+                    Some(next) => current = next,
+                    None => return Ok((current, location_ok)),
+                }
+            }
             _ => return reject("validation", "unknown product_id"),
         }
     }
@@ -566,50 +602,39 @@ async fn create_adjustment(conn: &mut PgConnection, user: &AuthUser, a: Adjustme
     if !a.delta.is_finite() || a.delta.abs() >= 1e9 {
         return reject("validation", "delta out of range");
     }
+    // One statement: lock the item, insert the adjustment unless its id exists
+    // (idempotent), and bump the item's quantity/rev only if it was inserted.
+    // The adjustment and the item each get their own rev from the sequence.
+    let (item_found, inserted): (bool, bool) = sqlx::query_as(
+        "WITH it AS (SELECT id FROM items WHERE id = $2 AND household_id = $3 FOR UPDATE),
+              ins AS (INSERT INTO item_adjustments (id, household_id, item_id, delta, user_id, at, rev)
+                      SELECT $1, $3, it.id, $4::float8::numeric, $5, $6, nextval('change_seq') FROM it
+                      ON CONFLICT (id) DO NOTHING RETURNING 1),
+              upd AS (UPDATE items SET quantity = quantity + $4::float8::numeric,
+                                       rev = nextval('change_seq')
+                      WHERE id = $2 AND EXISTS (SELECT 1 FROM ins) RETURNING 1)
+         SELECT EXISTS (SELECT 1 FROM it), EXISTS (SELECT 1 FROM ins)",
+    )
+    .bind(a.id)
+    .bind(a.item_id)
+    .bind(user.household_id)
+    .bind(a.delta)
+    .bind(user.id)
+    .bind(a.at)
+    .fetch_one(&mut *conn)
+    .await?;
+    if inserted || item_found {
+        return Ok(Outcome::Ok); // inserted, or a retry of an existing adjustment
+    }
+    // Item missing: a retry of an adjustment that exists is still ok.
     let already: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM item_adjustments WHERE id = $1)")
         .bind(a.id)
-        .fetch_one(&mut *conn)
+        .fetch_one(conn)
         .await?;
     if already {
         return Ok(Outcome::Ok);
     }
-    let item_ok: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM items WHERE id = $1 AND household_id = $2 FOR UPDATE")
-            .bind(a.item_id)
-            .bind(user.household_id)
-            .fetch_optional(&mut *conn)
-            .await?;
-    if item_ok.is_none() {
-        return reject("item_missing", "item does not exist");
-    }
-
-    let rev = db::next_rev(conn).await?;
-    sqlx::query(
-        "INSERT INTO item_adjustments (id, household_id, item_id, delta, user_id, at, rev)
-         VALUES ($1, $2, $3, $4::float8::numeric, $5, $6, $7)",
-    )
-    .bind(a.id)
-    .bind(user.household_id)
-    .bind(a.item_id)
-    .bind(a.delta)
-    .bind(user.id)
-    .bind(a.at)
-    .bind(rev)
-    .execute(&mut *conn)
-    .await?;
-
-    // The item changed too, so it needs a new rev to be pulled.
-    let item_rev = db::next_rev(conn).await?;
-    sqlx::query(
-        "UPDATE items SET quantity = quantity + $2::float8::numeric, rev = $3, updated_at = now()
-         WHERE id = $1",
-    )
-    .bind(a.item_id)
-    .bind(a.delta)
-    .bind(item_rev)
-    .execute(conn)
-    .await?;
-    Ok(Outcome::Ok)
+    reject("item_missing", "item does not exist")
 }
 
 // --------------------------------------------------------------------- pull

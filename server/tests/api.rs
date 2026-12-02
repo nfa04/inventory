@@ -636,3 +636,31 @@ async fn lookup_off_unreachable_is_not_cached(pool: PgPool) {
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM off_cache").fetch_one(&app.pool).await.unwrap();
     assert_eq!(n, 0);
 }
+
+#[sqlx::test]
+async fn adjustment_does_not_move_item_updated_at(pool: PgPool) {
+    let app = App::new(pool).await;
+    let token = app.admin().await;
+    let (l, p, i) = basic_stock(&app, &token).await;
+
+    // The adjustment bumps the item's rev, but not its client updated_at.
+    let before = app.pull(&token, 0).await;
+    let rev_before = find(&before, "items", i)["rev"].as_i64().unwrap();
+    let res = app.push_one(&token, adjust(i, 2.0)).await;
+    assert_eq!(res["status"], "ok");
+    let after = app.pull(&token, 0).await;
+    let stored = find(&after, "items", i);
+    assert!(stored["rev"].as_i64().unwrap() > rev_before);
+    assert_eq!(stored["updated_at"], json!(T0));
+
+    // An edit stamped after the item's last client edit but long before the
+    // server's wall clock must still win (no clock-skew drops).
+    let mut edit = item(i, p, l, T1);
+    edit["data"]["note"] = json!("edited after adjustment");
+    assert_eq!(app.push_one(&token, edit).await["status"], "ok");
+    let pulled = app.pull(&token, 0).await;
+    let stored = find(&pulled, "items", i);
+    assert_eq!(stored["note"], "edited after adjustment");
+    assert_eq!(stored["updated_at"], json!(T1));
+    assert_eq!(stored["quantity"].as_f64(), Some(2.0));
+}

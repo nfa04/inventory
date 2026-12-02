@@ -2,7 +2,7 @@
 //! Passwords (argon2), session tokens, and the `AuthUser` extractor.
 
 use argon2::{
-    Argon2,
+    Algorithm, Argon2, Params, Version,
     password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 use axum::{extract::FromRequestParts, http::request::Parts};
@@ -12,11 +12,26 @@ use uuid::Uuid;
 
 use crate::{AppState, error::AppError};
 
+/// OWASP-listed Argon2id parameters (m=12 MiB, t=3, p=1), used for NEW hashes.
+/// Slightly less memory than the crate default (19 MiB, t=2) for similar
+/// strength. Existing hashes keep verifying: their PHC string carries its own
+/// parameters and `verify_password` reads them from there.
+fn hasher() -> Argon2<'static> {
+    let params = Params::new(12 * 1024, 3, 1, None).expect("valid argon2 params");
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+}
+
+/// Argon2 uses ~12 MiB per hash. At most this many run at once, so a login
+/// burst cannot balloon the process (20 parallel hashes were ~480 MiB of RSS with the old settings).
+const MAX_CONCURRENT_HASHES: usize = 2;
+static HASH_PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_CONCURRENT_HASHES);
+
 /// Argon2 is deliberately slow and memory hungry, so run it on the blocking
-/// thread pool instead of stalling the async workers.
+/// thread pool (instead of stalling the async workers), a couple at a time.
 pub async fn hash_password(password: String) -> Result<String, AppError> {
+    let _permit = HASH_PERMITS.acquire().await.map_err(|e| AppError::Internal(e.to_string()))?;
     tokio::task::spawn_blocking(move || {
-        Argon2::default()
+        hasher()
             .hash_password(password.as_bytes())
             .map(|h| h.to_string())
             .map_err(|e| AppError::Internal(format!("hashing failed: {e}")))
@@ -26,6 +41,7 @@ pub async fn hash_password(password: String) -> Result<String, AppError> {
 }
 
 pub async fn verify_password(password: String, hash: String) -> bool {
+    let Ok(_permit) = HASH_PERMITS.acquire().await else { return false };
     tokio::task::spawn_blocking(move || {
         PasswordHash::new(&hash)
             .map(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "inventory-loadtest"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+description = "Load generator for the home inventory server"
+publish = false
+
+# Standalone crate: deliberately NOT a member of the server crate.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+rand = "0.9"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+time = { version = "0.3", features = ["formatting", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "fs"] }
+uuid = { version = "1", features = ["v4", "v7"] }
+
+[profile.release]
+opt-level = 2

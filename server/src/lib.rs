@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use axum::{
     Router,
-    extract::{FromRequest, FromRequestParts},
+    extract::{DefaultBodyLimit, FromRequest, FromRequestParts},
     routing::{any, get, patch, post},
 };
 use sqlx::PgPool;
@@ -64,7 +64,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/users", get(routes::users::list).post(routes::users::create))
         .route("/api/users/{id}", patch(routes::users::update))
         .route("/api/products/lookup/{barcode}", get(routes::products::lookup))
-        .route("/api/sync/push", post(routes::sync::push))
+        // 1000 ops of ~400 B is well under 1 MiB; 4 MiB leaves ample headroom.
+        .route("/api/sync/push", post(routes::sync::push).layer(DefaultBodyLimit::max(4 * 1024 * 1024)))
         .route("/api/sync/pull", get(routes::sync::pull))
         // Unknown /api paths get a JSON 404 instead of the web app's index.html.
         .route("/api/{*rest}", any(|| async { AppError::NotFound }));
