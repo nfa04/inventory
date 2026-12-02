@@ -23,8 +23,8 @@ fn env_opt(key: &str) -> Option<String> {
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
-        let database_url = env_opt("DATABASE_URL")
-            .ok_or_else(|| anyhow::anyhow!("DATABASE_URL is required"))?;
+        let database_url =
+            env_opt("DATABASE_URL").ok_or_else(|| anyhow::anyhow!("DATABASE_URL is required"))?;
         Ok(Self {
             database_url,
             bind: env_opt("BIND").unwrap_or_else(|| "0.0.0.0:8080".into()),

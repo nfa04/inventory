@@ -42,7 +42,7 @@ services:
     ports:
       - "${HOST_BIND:-127.0.0.1}:${HOST_PORT:-8080}:8080"
     healthcheck:
-      test: ["CMD", "/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      test: ["CMD", "/usr/local/bin/home-inventory-server", "healthcheck"]
       interval: 30s
       timeout: 3s
       retries: 3

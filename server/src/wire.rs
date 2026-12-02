@@ -19,7 +19,10 @@ pub mod ts {
         format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z");
 
     pub fn serialize<S: Serializer>(v: &OffsetDateTime, s: S) -> Result<S::Ok, S::Error> {
-        let text = v.to_offset(UtcOffset::UTC).format(OUT).map_err(ser::Error::custom)?;
+        let text = v
+            .to_offset(UtcOffset::UTC)
+            .format(OUT)
+            .map_err(ser::Error::custom)?;
         s.serialize_str(&text)
     }
 
@@ -31,7 +34,10 @@ pub mod ts {
     pub mod option {
         use super::*;
 
-        pub fn serialize<S: Serializer>(v: &Option<OffsetDateTime>, s: S) -> Result<S::Ok, S::Error> {
+        pub fn serialize<S: Serializer>(
+            v: &Option<OffsetDateTime>,
+            s: S,
+        ) -> Result<S::Ok, S::Error> {
             match v {
                 Some(v) => super::serialize(v, s),
                 None => s.serialize_none(),

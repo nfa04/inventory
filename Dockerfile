@@ -90,12 +90,7 @@ RUN test -f web/sqlite3.wasm && test -f web/drift_worker.js \
     && flutter build web --release --wasm
 
 # ---------------------------------------------------------------------------
-# 3. Tiny static busybox, only used for the container HEALTHCHECK (wget).
-# ---------------------------------------------------------------------------
-FROM busybox:1.37.0-musl AS busybox
-
-# ---------------------------------------------------------------------------
-# 4. Runtime: distroless cc (glibc + libgcc + CA certificates), non-root.
+# 3. Runtime: distroless cc (glibc + libgcc + CA certificates), non-root.
 #    CA certs are needed: the server calls Open Food Facts over HTTPS and
 #    reqwest/rustls verifies against the system trust store.
 # ---------------------------------------------------------------------------
@@ -109,7 +104,6 @@ LABEL org.opencontainers.image.title="home-inventory" \
 
 COPY --from=server /out/home-inventory-server /usr/local/bin/home-inventory-server
 COPY --from=web /src/app/build/web /web
-COPY --from=busybox /bin/busybox /busybox
 
 ENV WEB_DIR=/web \
     BIND=0.0.0.0:8080 \
@@ -118,8 +112,7 @@ USER nonroot:nonroot
 EXPOSE 8080
 # Note: podman builds OCI images by default, which drop HEALTHCHECK; use
 # `podman build --format docker`, or rely on the compose-file healthcheck.
-# TODO(coordinator): a `home-inventory-server --healthcheck` subcommand would
-# let us drop the busybox copy.
+# The server binary doubles as the health probe (the image has no shell or wget).
 HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 \
-  CMD ["/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+  CMD ["/usr/local/bin/home-inventory-server", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/home-inventory-server"]

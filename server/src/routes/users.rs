@@ -42,7 +42,9 @@ pub struct CreateUser {
 fn check_role(role: &str) -> AppResult<()> {
     match role {
         "admin" | "member" => Ok(()),
-        _ => Err(AppError::Validation("role must be 'admin' or 'member'".into())),
+        _ => Err(AppError::Validation(
+            "role must be 'admin' or 'member'".into(),
+        )),
     }
 }
 
@@ -65,7 +67,9 @@ pub async fn create(
     }
     let username = req.username.trim().to_owned();
     if username.is_empty() || username.len() > 64 {
-        return Err(AppError::Validation("username must be 1-64 characters".into()));
+        return Err(AppError::Validation(
+            "username must be 1-64 characters".into(),
+        ));
     }
     check_role(&req.role)?;
     check_password(&req.password)?;
@@ -85,12 +89,23 @@ pub async fn create(
     .await;
     match result {
         Ok(_) => {}
-        Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => {
+        Err(e)
+            if e.as_database_error()
+                .is_some_and(|d| d.is_unique_violation()) =>
+        {
             return Err(AppError::Conflict("username already taken".into()));
         }
         Err(e) => return Err(e.into()),
     }
-    Ok((StatusCode::CREATED, Json(User { id, username, role: req.role, disabled: false })))
+    Ok((
+        StatusCode::CREATED,
+        Json(User {
+            id,
+            username,
+            role: req.role,
+            disabled: false,
+        }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -146,7 +161,9 @@ pub async fn update(
     .fetch_one(&mut *tx)
     .await?;
     if admins == 0 {
-        return Err(AppError::Validation("at least one enabled admin is required".into()));
+        return Err(AppError::Validation(
+            "at least one enabled admin is required".into(),
+        ));
     }
 
     // A disabled user loses all sessions immediately.

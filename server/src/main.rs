@@ -19,7 +19,52 @@ fn tune_malloc() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn tune_malloc() {}
 
-fn main() -> anyhow::Result<()> {
+/// `home-inventory-server healthcheck`: plain HTTP GET of /healthz on the
+/// configured `BIND` port, for the container HEALTHCHECK (the distroless image
+/// has no shell, curl or wget). Exit code 0 only on a 200 response.
+fn healthcheck() -> std::process::ExitCode {
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+    use std::time::Duration;
+
+    let timeout = Duration::from_secs(2);
+    let bind = std::env::var("BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
+    // Only the port matters; always probe the loopback interface.
+    let port = bind
+        .rsplit_once(':')
+        .and_then(|(_, p)| p.parse::<u16>().ok())
+        .unwrap_or(8080);
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let probe = || -> std::io::Result<bool> {
+        let mut stream = TcpStream::connect_timeout(&addr, timeout)?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
+        stream.write_all(
+            format!("GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )?;
+        let mut buf = [0u8; 64];
+        let mut len = 0;
+        // The status line is all we need; read until we have it.
+        while len < buf.len() && !buf[..len].contains(&b'\n') {
+            match stream.read(&mut buf[len..])? {
+                0 => break,
+                n => len += n,
+            }
+        }
+        let head = String::from_utf8_lossy(&buf[..len]);
+        Ok(head.split_whitespace().nth(1) == Some("200"))
+    };
+    match probe() {
+        Ok(true) => std::process::ExitCode::SUCCESS,
+        _ => std::process::ExitCode::FAILURE,
+    }
+}
+
+fn main() -> anyhow::Result<std::process::ExitCode> {
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        return Ok(healthcheck());
+    }
     tune_malloc();
     // Two worker threads are plenty and keep memory low.
     tokio::runtime::Builder::new_multi_thread()
@@ -28,7 +73,8 @@ fn main() -> anyhow::Result<()> {
         .max_blocking_threads(4)
         .enable_all()
         .build()?
-        .block_on(run())
+        .block_on(run())?;
+    Ok(std::process::ExitCode::SUCCESS)
 }
 
 async fn run() -> anyhow::Result<()> {

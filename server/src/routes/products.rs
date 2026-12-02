@@ -5,11 +5,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use crate::{
-    AppState,
-    auth::AuthUser,
-    error::AppResult,
-};
+use crate::{AppState, auth::AuthUser, error::AppResult};
 
 /// Lookup order: household product, then the OFF cache / OFF itself.
 /// This endpoint never creates a product; clients do that through sync.
@@ -38,7 +34,9 @@ pub async fn lookup(
     }
 
     match state.off.lookup(&state.pool, &barcode).await? {
-        Some(hint) => Ok(Json(json!({ "found": true, "source": "off", "product": hint }))),
+        Some(hint) => Ok(Json(
+            json!({ "found": true, "source": "off", "product": hint }),
+        )),
         None => Ok(Json(json!({ "found": false }))),
     }
 }

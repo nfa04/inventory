@@ -38,8 +38,15 @@ pub async fn login(
         .bind(id)
         .execute(&state.pool)
         .await?;
-    let user = User { id, username, role, disabled };
-    Ok(Json(json!({ "token": token, "user": user, "household_id": household_id })))
+    let user = User {
+        id,
+        username,
+        role,
+        disabled,
+    };
+    Ok(Json(
+        json!({ "token": token, "user": user, "household_id": household_id }),
+    ))
 }
 
 pub async fn logout(State(state): State<AppState>, user: AuthUser) -> AppResult<StatusCode> {
@@ -55,5 +62,7 @@ pub async fn me(State(state): State<AppState>, user: AuthUser) -> AppResult<Json
         .bind(user.id)
         .fetch_one(&state.pool)
         .await?;
-    Ok(Json(json!({ "user": me, "household_id": user.household_id })))
+    Ok(Json(
+        json!({ "user": me, "household_id": user.household_id }),
+    ))
 }

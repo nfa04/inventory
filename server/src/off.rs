@@ -35,7 +35,11 @@ impl Off {
             .user_agent("HomeInventory/0.1")
             .timeout(Duration::from_secs(5))
             .build()?;
-        Ok(Self { http, base_url: base_url.trim_end_matches('/').to_owned(), enabled })
+        Ok(Self {
+            http,
+            base_url: base_url.trim_end_matches('/').to_owned(),
+            enabled,
+        })
     }
 
     pub fn enabled(&self) -> bool {
@@ -68,7 +72,12 @@ impl Off {
         let Some(result) = self.fetch(barcode).await else {
             return Ok(None); // unreachable: do not cache
         };
-        let payload = result.as_ref().map(|h| serde_json::to_value(h)).transpose().ok().flatten();
+        let payload = result
+            .as_ref()
+            .map(serde_json::to_value)
+            .transpose()
+            .ok()
+            .flatten();
         sqlx::query(
             "INSERT INTO off_cache (barcode, payload, found, fetched_at) VALUES ($1, $2, $3, now())
              ON CONFLICT (barcode) DO UPDATE

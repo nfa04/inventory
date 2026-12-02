@@ -24,12 +24,16 @@ fn hasher() -> Argon2<'static> {
 /// Argon2 uses ~12 MiB per hash. At most this many run at once, so a login
 /// burst cannot balloon the process (20 parallel hashes were ~480 MiB of RSS with the old settings).
 const MAX_CONCURRENT_HASHES: usize = 2;
-static HASH_PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_CONCURRENT_HASHES);
+static HASH_PERMITS: tokio::sync::Semaphore =
+    tokio::sync::Semaphore::const_new(MAX_CONCURRENT_HASHES);
 
 /// Argon2 is deliberately slow and memory hungry, so run it on the blocking
 /// thread pool (instead of stalling the async workers), a couple at a time.
 pub async fn hash_password(password: String) -> Result<String, AppError> {
-    let _permit = HASH_PERMITS.acquire().await.map_err(|e| AppError::Internal(e.to_string()))?;
+    let _permit = HASH_PERMITS
+        .acquire()
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
     tokio::task::spawn_blocking(move || {
         hasher()
             .hash_password(password.as_bytes())
@@ -41,10 +45,16 @@ pub async fn hash_password(password: String) -> Result<String, AppError> {
 }
 
 pub async fn verify_password(password: String, hash: String) -> bool {
-    let Ok(_permit) = HASH_PERMITS.acquire().await else { return false };
+    let Ok(_permit) = HASH_PERMITS.acquire().await else {
+        return false;
+    };
     tokio::task::spawn_blocking(move || {
         PasswordHash::new(&hash)
-            .map(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+            .map(|parsed| {
+                Argon2::default()
+                    .verify_password(password.as_bytes(), &parsed)
+                    .is_ok()
+            })
             .unwrap_or(false)
     })
     .await
@@ -84,7 +94,9 @@ impl FromRequestParts<AppState> for AuthUser {
             .get(axum::http::header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .ok_or(AppError::Unauthorized)?;
-        let token = header.strip_prefix("Bearer ").ok_or(AppError::Unauthorized)?;
+        let token = header
+            .strip_prefix("Bearer ")
+            .ok_or(AppError::Unauthorized)?;
         let token_hash = hash_token(token.trim());
 
         // Disabled users are rejected here too, as a second line of defence
@@ -107,6 +119,12 @@ impl FromRequestParts<AppState> for AuthUser {
                 .execute(&state.pool)
                 .await?;
         }
-        Ok(AuthUser { id, household_id, username, is_admin: role == "admin", token_hash })
+        Ok(AuthUser {
+            id,
+            household_id,
+            username,
+            is_admin: role == "admin",
+            token_hash,
+        })
     }
 }
