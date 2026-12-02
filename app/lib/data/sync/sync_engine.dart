@@ -309,19 +309,76 @@ class SyncEngine {
         }
       }
 
+      // Pending local edits win over pulled rows (docs/CONTRACT.md): for ids
+      // with an un-pushed upsert/delete, keep the local fields and only take
+      // the new `rev` (items: quantity = pulled + pending adjustments).
+      final dirty = <String, Set<String>>{};
+      final edits =
+          await (db.select(db.outbox)..where(
+                (o) =>
+                    o.entity.isIn(['location', 'product', 'item']) &
+                    o.kind.isIn(['upsert', 'delete']) &
+                    o.rejected.equals(false),
+              ))
+              .get();
+      for (final o in edits) {
+        (dirty[o.entity] ??= {}).add(o.entityId);
+      }
+      bool keep(String entity, Map<String, dynamic> j) =>
+          dirty[entity]?.contains(j['id']) ?? false;
+
+      Future<void> keepLocal(
+        TableInfo<Table, dynamic> table,
+        String id,
+        int rev, {
+        double? quantity,
+      }) async {
+        final sets = quantity == null ? 'rev = ?' : 'rev = ?, quantity = ?';
+        await db.customUpdate(
+          'UPDATE ${table.actualTableName} SET $sets WHERE id = ?',
+          variables: [
+            Variable.withInt(rev),
+            if (quantity != null) Variable.withReal(quantity),
+            Variable.withString(id),
+          ],
+          updates: {table},
+          updateKind: UpdateKind.update,
+        );
+      }
+
+      int revOf(Map<String, dynamic> j) => (j['rev'] as num?)?.toInt() ?? 0;
+
+      final locIns = <LocationsCompanion>[];
+      for (final j in p.locations) {
+        if (keep('location', j)) {
+          await keepLocal(db.locations, j['id'] as String, revOf(j));
+        } else {
+          locIns.add(locationFromWire(j));
+        }
+      }
+      final prodIns = <ProductsCompanion>[];
+      for (final j in p.products) {
+        if (keep('product', j)) {
+          await keepLocal(db.products, j['id'] as String, revOf(j));
+        } else {
+          prodIns.add(productFromWire(j));
+        }
+      }
+      final itemIns = <ItemsCompanion>[];
+      for (final j in p.items) {
+        final add = pending[j['id']] ?? 0;
+        if (keep('item', j)) {
+          final q = ((j['quantity'] as num?) ?? 0).toDouble() + add;
+          await keepLocal(db.items, j['id'] as String, revOf(j), quantity: q);
+        } else {
+          itemIns.add(itemFromWire(j, quantityAdd: add));
+        }
+      }
+
       await db.batch((b) {
-        b.insertAllOnConflictUpdate(
-          db.locations,
-          p.locations.map(locationFromWire).toList(),
-        );
-        b.insertAllOnConflictUpdate(
-          db.products,
-          p.products.map(productFromWire).toList(),
-        );
-        b.insertAllOnConflictUpdate(db.items, [
-          for (final j in p.items)
-            itemFromWire(j, quantityAdd: pending[j['id']] ?? 0),
-        ]);
+        b.insertAllOnConflictUpdate(db.locations, locIns);
+        b.insertAllOnConflictUpdate(db.products, prodIns);
+        b.insertAllOnConflictUpdate(db.items, itemIns);
         b.insertAllOnConflictUpdate(
           db.adjustments,
           p.adjustments.map(adjustmentFromWire).toList(),

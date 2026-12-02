@@ -327,6 +327,93 @@ void main() {
     },
   );
 
+  test('pending local edits win over pulled rows (only rev updates)', () async {
+    final (loc, p) = await seed();
+    final t = await env.items.addOne(p, loc, qty: 2);
+    Map<String, dynamic> locWire(String name) => {
+      'id': loc,
+      'parent_id': null,
+      'name': name,
+      'code': null,
+      'sort': 0,
+      'updated_at': ts(9),
+      'deleted_at': null,
+      'rev': 50,
+    };
+    api.pullQueue.add(
+      PullResponse.fromJson({
+        'locations': [locWire('Server name')],
+        'items': [
+          {
+            'id': t.itemId,
+            'product_id': p,
+            'location_id': loc,
+            'quantity': 2,
+            'unit': 'pcs',
+            'expires_on': '2030-01-01',
+            'note': 'server note',
+            'added_by': 'u',
+            'updated_at': ts(9),
+            'deleted_at': null,
+            'rev': 51,
+          },
+        ],
+        'next_since': 51,
+        'has_more': false,
+      }),
+    );
+    api.pullGate = Completer();
+    final f = engine.syncNow();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    // Local edits made after the push but before the pull lands.
+    await env.locations.rename(loc, 'Local name');
+    await env.items.setNote(t.itemId, 'local note');
+    await env.items.adjust(t.itemId, 3);
+    api.pullGate!.complete();
+    await f;
+
+    final l = (await env.locations.getById(loc))!;
+    expect(l.name, 'Local name');
+    expect(l.rev, 50);
+    final i = (await env.items.getById(t.itemId))!;
+    expect(i.note, 'local note');
+    expect(i.expiresOn, isNull); // local value kept, not the server's date
+    expect(i.quantity, 5); // pulled 2 + pending +3
+    expect(i.rev, 51);
+  });
+
+  test('pending local delete is not resurrected by a pulled row', () async {
+    final (loc, p) = await seed();
+    api.pullQueue.add(
+      PullResponse.fromJson({
+        'locations': [
+          {
+            'id': loc,
+            'parent_id': null,
+            'name': 'Pantry',
+            'code': null,
+            'sort': 0,
+            'updated_at': ts(9),
+            'deleted_at': null,
+            'rev': 60,
+          },
+        ],
+        'next_since': 60,
+        'has_more': false,
+      }),
+    );
+    api.pullGate = Completer();
+    final f = engine.syncNow();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await env.locations.delete(loc);
+    api.pullGate!.complete();
+    await f;
+    final l = (await env.locations.getById(loc))!;
+    expect(l.deletedAt, isNotNull);
+    expect(l.rev, 60);
+    expect(p, isNotEmpty);
+  });
+
   test('single-flight: concurrent syncNow share one run', () async {
     await seed();
     api.pushGate = Completer();
