@@ -196,6 +196,9 @@ flutter pub get
 dart run build_runner build --delete-conflicting-outputs
 flutter run -d chrome        # or a device; set the server URL in the app
 flutter test
+
+# End-to-end sync test (real server + two simulated devices; needs the dev Postgres above)
+cd .. && scripts/e2e.sh
 ```
 
 Flutter 3.47.7 is what CI uses. Web builds need `app/web/sqlite3.wasm` and `app/web/drift_worker.js`
@@ -216,5 +219,7 @@ Third-party notices:
   available under the Open Database License (ODbL). The app shows this attribution on product details.
 - The web scanner bundles [zxing-js](https://github.com/zxing-js/library) (Apache-2.0); its license is in
   `app/web/zxing-library.LICENSE.txt`.
+- Label PDFs embed [DejaVu Sans](https://dejavu-fonts.github.io/) (Bitstream Vera license + public domain; license text in
+  `app/assets/fonts/DejaVu-LICENSE.txt` and on the app's license page).
 - Dependency licenses are restricted to an allow-list (MIT, BSD, Apache-2.0, ISC, Zlib, MPL-2.0, ...) and enforced
   in CI with `cargo-deny` and `app/tool/check_licenses.dart`. The app lists them under Open-source licenses.

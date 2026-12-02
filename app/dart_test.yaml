@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+tags:
+  # End-to-end tests against a real server (scripts/e2e.sh). The test files skip
+  # themselves unless E2E_SERVER_URL is set, so plain `flutter test` passes
+  # without a server.
+  e2e:
+    timeout: 2x
