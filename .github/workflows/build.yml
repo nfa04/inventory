@@ -1,0 +1,276 @@
+# Reusable build workflow: server release binary + every Flutter platform.
+# Called by ci.yml (after checks pass) and by release.yml (on version tags).
+name: Build
+
+on:
+  workflow_call:
+    inputs:
+      build-server:
+        description: Build the server release binary
+        type: boolean
+        default: true
+      build-app:
+        description: Build the Flutter app for all platforms
+        type: boolean
+        default: true
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.47.7"
+
+jobs:
+  server-binary:
+    name: Server (linux release binary)
+    if: ${{ inputs.build-server }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - name: cargo build --release
+        working-directory: server
+        run: cargo build --release --locked
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp server/target/release/home-inventory-server dist/home-inventory-server-linux-x86_64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server-linux-x86_64
+          path: dist/home-inventory-server-linux-x86_64
+          retention-days: 14
+          if-no-files-found: error
+
+  android:
+    name: Android (APK + AAB)
+    if: ${{ inputs.build-app }}
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Configure release signing (only if secrets exist)
+        if: ${{ env.HAS_KEYSTORE == 'true' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.keystore"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > app/android/key.properties
+      - name: Note debug signing
+        if: ${{ env.HAS_KEYSTORE != 'true' }}
+        run: echo "::notice::No Android keystore secrets found; artifacts are signed with the DEBUG key."
+      - working-directory: app
+        run: flutter pub get
+      - name: Codegen
+        working-directory: app
+        run: dart run build_runner build --delete-conflicting-outputs
+      - name: Build APKs (split per ABI)
+        working-directory: app
+        run: flutter build apk --release --split-per-abi
+      - name: Build AAB
+        working-directory: app
+        run: flutter build appbundle --release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: |
+            app/build/app/outputs/flutter-apk/*-release.apk
+            app/build/app/outputs/bundle/release/*.aab
+          retention-days: 14
+          if-no-files-found: error
+
+  web:
+    name: Web (wasm)
+    if: ${{ inputs.build-app }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - working-directory: app
+        run: flutter pub get
+      - name: Codegen
+        working-directory: app
+        run: dart run build_runner build --delete-conflicting-outputs
+      # drift on the web needs app/web/sqlite3.wasm and app/web/drift_worker.js;
+      # both are committed to the repo (versions must match pubspec.lock).
+      - name: Check drift web assets
+        run: |
+          test -f app/web/sqlite3.wasm
+          test -f app/web/drift_worker.js
+      - name: Build web
+        working-directory: app
+        run: flutter build web --release --wasm
+      - name: Zip
+        run: |
+          mkdir -p dist
+          cd app/build/web
+          zip -r "$GITHUB_WORKSPACE/dist/home-inventory-web.zip" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: dist/home-inventory-web.zip
+          retention-days: 14
+          if-no-files-found: error
+
+  linux:
+    name: Linux desktop
+    if: ${{ inputs.build-app }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            libsecret-1-dev libjsoncpp-dev libsqlite3-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - working-directory: app
+        run: flutter pub get
+      - name: Codegen
+        working-directory: app
+        run: dart run build_runner build --delete-conflicting-outputs
+      - name: Build Linux
+        working-directory: app
+        run: flutter build linux --release
+      - name: Package
+        run: |
+          mkdir -p dist
+          tar -C app/build/linux/x64/release/bundle -czf dist/home-inventory-linux-x64.tar.gz .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist/home-inventory-linux-x64.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+
+  windows:
+    name: Windows desktop
+    if: ${{ inputs.build-app }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - working-directory: app
+        run: flutter pub get
+      - name: Codegen
+        working-directory: app
+        run: dart run build_runner build --delete-conflicting-outputs
+      - name: Build Windows
+        working-directory: app
+        run: flutter build windows --release
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path app/build/windows/x64/runner/Release/* -DestinationPath dist/home-inventory-windows-x64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/home-inventory-windows-x64.zip
+          retention-days: 14
+          if-no-files-found: error
+
+  macos:
+    name: macOS desktop
+    if: ${{ inputs.build-app }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - working-directory: app
+        run: flutter pub get
+      - name: Codegen
+        working-directory: app
+        run: dart run build_runner build --delete-conflicting-outputs
+      - name: Build macOS
+        working-directory: app
+        run: flutter build macos --release
+      - name: Package (unsigned, not notarized)
+        run: |
+          mkdir -p dist
+          cd app/build/macos/Build/Products/Release
+          ditto -c -k --sequesterRsrc --keepParent *.app "$GITHUB_WORKSPACE/dist/home-inventory-macos-unsigned.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/home-inventory-macos-unsigned.zip
+          retention-days: 14
+          if-no-files-found: error
+
+  ios:
+    name: iOS (unsigned)
+    if: ${{ inputs.build-app }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - working-directory: app
+        run: flutter pub get
+      - name: Codegen
+        working-directory: app
+        run: dart run build_runner build --delete-conflicting-outputs
+      - name: Build iOS (no codesign)
+        working-directory: app
+        run: flutter build ios --release --no-codesign
+      - name: Package (unsigned Runner.app)
+        run: |
+          mkdir -p dist
+          cd app/build/ios/iphoneos
+          ditto -c -k --sequesterRsrc --keepParent Runner.app "$GITHUB_WORKSPACE/dist/home-inventory-ios-unsigned.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios
+          path: dist/home-inventory-ios-unsigned.zip
+          retention-days: 14
+          if-no-files-found: error

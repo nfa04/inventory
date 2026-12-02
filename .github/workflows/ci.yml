@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Path filtering per area. The workflow files themselves trigger everything;
+  # manual runs always run everything.
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      server: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.server == 'true' }}
+      app: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.app == 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        if: ${{ github.event_name != 'workflow_dispatch' }}
+        with:
+          filters: |
+            server:
+              - 'server/**'
+              - 'docs/CONTRACT.md'
+              - '.github/workflows/**'
+            app:
+              - 'app/**'
+              - 'docs/CONTRACT.md'
+              - '.github/workflows/**'
+
+  server:
+    name: Server (fmt, clippy, test)
+    needs: changes
+    if: ${{ needs.changes.outputs.server == 'true' }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # #[sqlx::test] creates temporary databases, so this must be a superuser.
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - name: cargo fmt --check
+        working-directory: server
+        run: cargo fmt --check
+      - name: cargo clippy
+        working-directory: server
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: cargo test
+        working-directory: server
+        run: cargo test --locked
+      - name: cargo check loadtest (if present)
+        run: |
+          if [ -f server/loadtest/Cargo.toml ]; then
+            cargo check --manifest-path server/loadtest/Cargo.toml
+          else
+            echo "server/loadtest not present, skipping"
+          fi
+
+  server-licenses:
+    name: Server licenses and bans (cargo-deny)
+    needs: changes
+    if: ${{ needs.changes.outputs.server == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses bans
+          manifest-path: server/Cargo.toml
+
+  app-checks:
+    name: App (format, analyze, test, licenses)
+    needs: changes
+    if: ${{ needs.changes.outputs.app == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.7"
+          channel: stable
+          cache: true
+      - working-directory: app
+        run: flutter pub get
+      - name: Codegen (drift)
+        working-directory: app
+        run: dart run build_runner build --delete-conflicting-outputs
+      - name: dart format
+        working-directory: app
+        run: dart format --output=none --set-exit-if-changed lib test
+      - name: flutter analyze
+        working-directory: app
+        run: flutter analyze
+      - name: flutter test
+        working-directory: app
+        run: flutter test
+      - name: License allow-list
+        working-directory: app
+        run: |
+          if [ -f tool/check_licenses.dart ]; then
+            dart run tool/check_licenses.dart
+          else
+            echo "tool/check_licenses.dart not present, skipping"
+          fi
+
+  build:
+    name: Build
+    needs: [server, server-licenses, app-checks]
+    # Run when at least one area passed its checks and nothing failed.
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && (needs.server.result == 'success' || needs.app-checks.result == 'success') }}
+    uses: ./.github/workflows/build.yml
+    with:
+      build-server: ${{ needs.server.result == 'success' }}
+      build-app: ${{ needs.app-checks.result == 'success' }}
+    secrets: inherit
