@@ -95,11 +95,25 @@ class ScanFailed extends ScanOutcome {
 }
 
 class _Last {
-  _Last(this.product, this.mode, this.itemId, this.qty);
+  _Last(
+    this.product,
+    this.mode,
+    this.itemId,
+    this.qty,
+    this.location,
+    this.path,
+  );
   final Product product;
   final ScanMode mode;
   final String itemId;
   double qty;
+
+  /// Where it happened: the active location may change afterwards.
+  final Location location;
+  final String path;
+
+  /// Quantity of the affected item after the scan.
+  double total = 0;
   final tokens = <UndoToken>[];
 }
 
@@ -147,6 +161,8 @@ class ScanController extends ChangeNotifier {
   Product? get lastProduct => _last?.product;
   ScanMode? get lastMode => _last?.mode;
   double? get lastQuantity => _last?.qty;
+  double? get lastTotal => _last?.total;
+  String? get lastPath => _last?.path;
   bool get canUndo => _last != null && _last!.tokens.isNotEmpty;
 
   /// True while a sheet / dialog is open: scans are dropped meanwhile.
@@ -203,6 +219,10 @@ class ScanController extends ChangeNotifier {
       if (_active == null) {
         _pendingCode = c;
         return NeedLocation(c);
+      }
+      if (_mode != ScanMode.add && await products.findByBarcode(c) == null) {
+        // Only adding may create products; nothing to remove or move here.
+        return NothingToApply('$c is not in your inventory');
       }
       final res = await products.resolveBarcode(c);
       if (res == null || !res.isKnownLocally) {
@@ -273,19 +293,20 @@ class ScanController extends ChangeNotifier {
   }) async {
     final loc = _active;
     if (loc == null) return const ScanFailed('No active location');
+    final path = _activePath;
     switch (_mode) {
       case ScanMode.add:
         if (!skipPrompt && _shouldPromptExpiry(isNew)) {
           return NeedExpiry(product, isNewProduct: isNew);
         }
         final t = await items.addOne(product.id, loc.id, expiresOn: expiresOn);
-        return _record(product, ScanMode.add, t, 1);
+        return _record(product, ScanMode.add, t, 1, loc, path);
       case ScanMode.remove:
         final t = await items.removeOne(product.id, loc.id);
         if (t == null) {
-          return NothingToApply('No ${product.name} in $_activePath');
+          return NothingToApply('No ${product.name} in $path');
         }
-        return _record(product, ScanMode.remove, t, 1);
+        return _record(product, ScanMode.remove, t, 1, loc, path);
       case ScanMode.move:
         final src = await _moveCandidate(product, loc.id);
         if (src == null) {
@@ -296,7 +317,7 @@ class ScanController extends ChangeNotifier {
           loc.id,
           qty: src.quantity < 1 ? src.quantity : 1,
         );
-        return _record(product, ScanMode.move, t, 1);
+        return _record(product, ScanMode.move, t, 1, loc, path);
     }
   }
 
@@ -326,12 +347,16 @@ class ScanController extends ChangeNotifier {
     ScanMode mode,
     UndoToken token,
     double qty,
+    Location location,
+    String path,
   ) async {
-    final last = _Last(product, mode, token.itemId, qty)..tokens.add(token);
+    final last = _Last(product, mode, token.itemId, qty, location, path)
+      ..tokens.add(token);
+    final message = await _message(last);
     _last = last;
     notifyListeners();
     return ScanApplied(
-      message: await _message(last),
+      message: message,
       product: product,
       mode: mode,
       quantity: qty,
@@ -340,16 +365,13 @@ class ScanController extends ChangeNotifier {
 
   Future<String> _message(_Last l) async {
     final n = _fmt(l.qty);
-    switch (l.mode) {
-      case ScanMode.add:
-        final now = (await items.getById(l.itemId))?.quantity ?? l.qty;
-        return '+$n ${l.product.name} (${_fmt(now)})';
-      case ScanMode.remove:
-        final now = (await items.getById(l.itemId))?.quantity ?? 0;
-        return '−$n ${l.product.name} (${_fmt(now < 0 ? 0 : now)})';
-      case ScanMode.move:
-        return 'Moved ${l.product.name} to ${_active?.name ?? ''}';
-    }
+    final raw = (await items.getById(l.itemId))?.quantity ?? 0;
+    final now = l.total = raw < 0 ? 0 : raw;
+    return switch (l.mode) {
+      ScanMode.add => '+$n ${l.product.name} (${_fmt(now)})',
+      ScanMode.remove => '−$n ${l.product.name} (${_fmt(now)})',
+      ScanMode.move => 'Moved ${l.product.name} to ${l.location.name}',
+    };
   }
 
   static String _fmt(double v) =>
@@ -362,26 +384,26 @@ class ScanController extends ChangeNotifier {
     if (l == null || l.mode == ScanMode.move || qty < 1) return null;
     final diff = qty - l.qty;
     if (diff == 0) return _message(l);
+    var applied = qty;
     try {
       if (l.mode == ScanMode.add) {
         l.tokens.add(await items.adjust(l.itemId, diff));
       } else if (diff > 0) {
-        final t = await items.removeOne(
-          l.product.id,
-          _active?.id ?? '',
-          qty: diff,
-        );
+        final t = await items.removeOne(l.product.id, l.location.id, qty: diff);
         if (t == null) return null;
         l.tokens.add(t);
+        // Fewer than asked for may have been left.
+        applied = l.qty - t.adjustments.fold(0, (s, a) => s + a.delta);
       } else {
         l.tokens.add(await items.adjust(l.itemId, -diff));
       }
     } on RepoException {
       return null;
     }
-    l.qty = qty;
+    l.qty = applied;
+    final message = await _message(l);
     notifyListeners();
-    return _message(l);
+    return message;
   }
 
   /// Reverts the last scan completely (including quantity changes).

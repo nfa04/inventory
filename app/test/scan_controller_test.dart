@@ -194,6 +194,41 @@ void main() {
     expect(await qtyAt(tomato.id, pantry), 5);
   });
 
+  test('unknown barcode is not offered for creation in remove/move', () async {
+    await setUpEnv(
+      lookup: const ProductLookupData(barcode: '999', name: 'Nutella'),
+    );
+    await t.c.handleCode('INVLOC:AAAAAA');
+    for (final m in [ScanMode.remove, ScanMode.move]) {
+      t.c.mode = m;
+      t.now = t.now.add(const Duration(seconds: 2));
+      final r = await t.c.handleCode('999');
+      expect((r as NothingToApply).message, '999 is not in your inventory');
+    }
+  });
+
+  test(
+    'changing the count uses the place of the scan, not a new one',
+    () async {
+      await setUpEnv();
+      await t.env.items.addOne(tomato.id, pantry, qty: 3);
+      await t.env.items.addOne(tomato.id, shelf, qty: 5);
+      await t.c.handleCode('INVLOC:AAAAAA');
+      t.c.mode = ScanMode.remove;
+      await t.c.handleCode('111');
+      await t.c.handleCode('STICKER-42'); // now somewhere else
+      expect(await t.c.setLastQuantity(2), '−2 Tomatoes (1)');
+      expect(await qtyAt(tomato.id, shelf), 5);
+      expect(t.c.lastPath, 'Pantry');
+      // Asking for more than is left removes only what is there.
+      expect(await t.c.setLastQuantity(10), '−3 Tomatoes (0)');
+      expect(t.c.lastQuantity, 3);
+      expect(t.c.lastTotal, 0);
+      await t.c.undoLast();
+      expect(await qtyAt(tomato.id, pantry), 3);
+    },
+  );
+
   test('unknown barcode: lookup prefill, create, then add', () async {
     await setUpEnv(
       lookup: const ProductLookupData(

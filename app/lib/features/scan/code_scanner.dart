@@ -65,7 +65,7 @@ class _CodeScannerState extends State<CodeScanner> {
         if (cameraAvailable)
           Positioned(
             right: 8,
-            bottom: 8,
+            top: 8,
             child: IconButton.filledTonal(
               tooltip: _manual ? 'Use camera' : 'Type or scan with a reader',
               icon: Icon(_manual ? Icons.photo_camera : Icons.keyboard),
@@ -111,10 +111,10 @@ class _ManualCodeInputState extends State<ManualCodeInput> {
     return ColoredBox(
       color: cs.surfaceContainerLow,
       child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
