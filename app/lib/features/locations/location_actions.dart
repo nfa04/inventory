@@ -116,6 +116,7 @@ class _AssignCodeDialogState extends State<_AssignCodeDialog> {
   Future<void> _scan() async {
     final code = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (ctx) => SizedBox(

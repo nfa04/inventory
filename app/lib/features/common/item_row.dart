@@ -9,13 +9,29 @@ import 'expiry.dart';
 import 'item_actions.dart';
 import 'product_image.dart';
 
+const _sep = ' › ';
+
+/// [path] for a list row. Inside a location ([within] is its path) only the
+/// part below it is shown; otherwise the last two levels, since the innermost
+/// ones say where to look.
+String rowPath(String path, {String? within}) {
+  if (within != null && path.startsWith('$within$_sep')) {
+    path = path.substring(within.length + _sep.length);
+  }
+  final parts = path.split(_sep);
+  return parts.length <= 2
+      ? path
+      : '…$_sep${parts.sublist(parts.length - 2).join(_sep)}';
+}
+
 /// The one way an item is shown in lists: image, name, place, expiry and
-/// either − / + buttons or, when [actions] is given, those buttons below.
+/// either − / + buttons or, when [actions] is given, those buttons in a line below.
 class ItemRow extends ConsumerWidget {
   const ItemRow({
     super.key,
     required this.view,
     this.showLocation = true,
+    this.within,
     this.showProduct = true,
     this.selected = false,
     this.onTap,
@@ -24,6 +40,9 @@ class ItemRow extends ConsumerWidget {
   });
   final ItemView view;
   final bool showLocation;
+
+  /// Path of the location whose page this row is on.
+  final String? within;
 
   /// False inside a product group, where the name is already the heading.
   final bool showProduct;
@@ -43,7 +62,8 @@ class ItemRow extends ConsumerWidget {
     final muted = tt.bodySmall?.copyWith(color: cs.onSurfaceVariant);
     final details = [
       // Place first: when space is short the brand is cut off, not the shelf.
-      if (showLocation) view.locationPath,
+      if (showLocation && showProduct)
+        rowPath(view.locationPath, within: within),
       if (showProduct && brand.isNotEmpty) brand,
     ].join(' · ');
 
@@ -60,9 +80,14 @@ class ItemRow extends ConsumerWidget {
               Row(
                 children: [
                   if (showProduct) ...[
-                    ProductImage(url: view.product.imageUrl, size: 48),
+                    ProductImage(
+                      name: view.product.name,
+                      url: view.product.imageUrl,
+                      size: 48,
+                    ),
                     const SizedBox(width: 12),
-                  ],
+                  ] else
+                    const SizedBox(width: 60), // below the group's name
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -73,7 +98,9 @@ class ItemRow extends ConsumerWidget {
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: tt.titleMedium,
-                          ),
+                          )
+                        else
+                          Text(view.locationPath, style: tt.bodyMedium),
                         if (details.isNotEmpty)
                           Text(
                             details,
@@ -81,9 +108,9 @@ class ItemRow extends ConsumerWidget {
                             overflow: TextOverflow.ellipsis,
                             style: muted,
                           ),
-                        if (days != null) ...[
+                        if (days != null && actions == null) ...[
                           const SizedBox(height: 4),
-                          ExpiryChip(days: days),
+                          ExpiryTag(days: days, prefix: 'Expires '),
                         ],
                       ],
                     ),
@@ -95,16 +122,26 @@ class ItemRow extends ConsumerWidget {
                     Padding(
                       padding: const EdgeInsets.only(right: 12),
                       child: Text(
-                        '×${qtyText(view.quantity, view.item.unit)}',
+                        '${qtyText(view.quantity, view.item.unit)} left',
                         style: tt.titleMedium,
                       ),
                     ),
                 ],
               ),
               if (actions != null)
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: Wrap(spacing: 4, children: actions!),
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(top: 4, end: 8),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (days != null) ExpiryChip(days: days),
+                        Row(mainAxisSize: MainAxisSize.min, children: actions!),
+                      ],
+                    ),
+                  ),
                 ),
             ],
           ),

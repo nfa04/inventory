@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
 import '../../data/repos/item_repo.dart';
+import '../common/dialogs.dart';
 import '../common/errors.dart';
 import 'add_item_sheet.dart' show UnitField;
 
@@ -11,6 +12,7 @@ import 'add_item_sheet.dart' show UnitField;
 Future<void> showEditProductSheet(BuildContext context, ItemView view) {
   return showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     showDragHandle: true,
     useSafeArea: true,
@@ -77,12 +79,7 @@ class _EditProductState extends ConsumerState<_EditProductSheet> {
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        24,
-        0,
-        24,
-        24 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
+      padding: EdgeInsets.fromLTRB(24, 0, 24, 24 + sheetBottom(context)),
       child: SingleChildScrollView(
         child: Form(
           key: _form,

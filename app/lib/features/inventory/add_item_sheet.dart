@@ -21,6 +21,7 @@ Future<void> showAddItemSheet(BuildContext context, {Location? location}) {
   final messenger = ScaffoldMessenger.of(context);
   return showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     showDragHandle: true,
     useSafeArea: true,
@@ -202,12 +203,7 @@ class _AddItemSheetState extends ConsumerState<_AddItemSheet> {
               .toList();
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        24,
-        0,
-        24,
-        24 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
+      padding: EdgeInsets.fromLTRB(24, 0, 24, 24 + sheetBottom(context)),
       child: SingleChildScrollView(
         child: Form(
           key: _form,
@@ -239,7 +235,12 @@ class _AddItemSheetState extends ConsumerState<_AddItemSheet> {
                   key: ValueKey('suggest-${p.id}'),
                   contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                   dense: true,
-                  leading: ProductImage(url: p.imageUrl, size: 36, radius: 8),
+                  leading: ProductImage(
+                    name: p.name,
+                    url: p.imageUrl,
+                    size: 36,
+                    radius: 8,
+                  ),
                   title: Text(p.name),
                   subtitle: (p.brand ?? '').isEmpty ? null : Text(p.brand!),
                   onTap: () => _select(p),

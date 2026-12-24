@@ -95,7 +95,10 @@ class SettingsScreen extends ConsumerWidget {
           ),
           Card(
             clipBehavior: Clip.antiAlias,
-            child: Column(children: children),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
+            ),
           ),
         ],
       ),
@@ -155,7 +158,7 @@ class SettingsScreen extends ConsumerWidget {
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const Text('Theme'),
                       const SizedBox(height: 8),
@@ -190,7 +193,7 @@ class SettingsScreen extends ConsumerWidget {
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const Text('Ask for an expiry date after adding'),
                       const SizedBox(height: 8),

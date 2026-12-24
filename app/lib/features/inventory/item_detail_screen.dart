@@ -2,7 +2,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
@@ -26,16 +25,18 @@ class ItemDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(actions: [_ItemMenu(itemId: itemId)]),
+      appBar: AppBar(actions: [ItemMenu(itemId: itemId)]),
       body: ItemDetailView(itemId: itemId),
     );
   }
 }
 
 /// Edit and delete buttons for one item.
-class _ItemMenu extends ConsumerWidget {
-  const _ItemMenu({required this.itemId, this.embedded = false});
+class ItemMenu extends ConsumerWidget {
+  const ItemMenu({super.key, required this.itemId, this.embedded = false});
   final String itemId;
+
+  /// In the side pane, which closes when the item is deleted.
   final bool embedded;
 
   Future<void> _delete(BuildContext context, WidgetRef ref, ItemView v) async {
@@ -85,15 +86,10 @@ class _ItemMenu extends ConsumerWidget {
   }
 }
 
-/// Item details + actions. [embedded] is the right-hand pane on wide layouts.
+/// Item details + actions, as a page or in the side pane on wide layouts.
 class ItemDetailView extends ConsumerStatefulWidget {
-  const ItemDetailView({
-    super.key,
-    required this.itemId,
-    this.embedded = false,
-  });
+  const ItemDetailView({super.key, required this.itemId});
   final String itemId;
-  final bool embedded;
 
   @override
   ConsumerState<ItemDetailView> createState() => _ItemDetailViewState();
@@ -128,14 +124,14 @@ class _ItemDetailViewState extends ConsumerState<ItemDetailView> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
-            if (widget.embedded)
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: _ItemMenu(itemId: widget.itemId, embedded: true),
-              ),
             Row(
               children: [
-                ProductImage(url: v.product.imageUrl, size: 88, radius: 16),
+                ProductImage(
+                  name: v.product.name,
+                  url: v.product.imageUrl,
+                  size: 88,
+                  radius: 16,
+                ),
                 const SizedBox(width: 16),
                 Expanded(
                   child: Column(
@@ -190,7 +186,6 @@ class _ItemDetailViewState extends ConsumerState<ItemDetailView> {
     // Weights and volumes have no sensible step of one.
     final steps = !isMeasuredUnit(v.item.unit);
     return Card(
-      color: cs.secondaryContainer,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Row(
@@ -221,12 +216,12 @@ class _ItemDetailViewState extends ConsumerState<ItemDetailView> {
                           key: const Key('qtyValue'),
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.headlineMedium
-                              ?.copyWith(color: cs.onSecondaryContainer),
+                              ?.copyWith(color: cs.onSurface),
                         ),
                         Text(
                           v.inStock ? 'in stock · tap to edit' : 'ran out',
                           style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: cs.onSecondaryContainer),
+                              ?.copyWith(color: cs.onSurfaceVariant),
                         ),
                       ],
                     ),
@@ -353,11 +348,7 @@ class _ItemDetailViewState extends ConsumerState<ItemDetailView> {
                         '${qtyText(h.adjustment.delta.abs())}'
                         '${h.username == null ? '' : ' by ${h.username}'}',
                       ),
-                      trailing: Text(
-                        DateFormat.yMMMd().add_Hm().format(
-                          h.adjustment.at.toLocal(),
-                        ),
-                      ),
+                      trailing: Text(formatWhen(h.adjustment.at)),
                     ),
                   if (!_allHistory && list.length > _historyPreview)
                     TextButton(

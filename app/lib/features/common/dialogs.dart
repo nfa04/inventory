@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import 'package:flutter/material.dart';
 
+/// Space a bottom sheet leaves free: for the keyboard, or the system bar.
+double sheetBottom(BuildContext context) =>
+    MediaQuery.viewInsetsOf(context).bottom +
+    MediaQuery.paddingOf(context).bottom;
+
 /// "3", "1.5 kg"; the default unit (pcs) is not shown.
 String qtyText(double q, [String unit = '']) {
   final s = q == q.roundToDouble() ? q.toInt().toString() : q.toString();

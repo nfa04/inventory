@@ -6,6 +6,7 @@ import '../../core/prefs.dart';
 import '../../data/db/database.dart';
 import '../../data/repos/location_repo.dart';
 import '../locations/location_providers.dart';
+import 'dialogs.dart';
 import 'new_location_dialog.dart';
 
 /// Result of [showLocationPicker]. [location] == null means "top level".
@@ -27,6 +28,7 @@ Future<LocationPick?> showLocationPicker(
 }) {
   return showModalBottomSheet<LocationPick>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
@@ -84,9 +86,7 @@ class _PickerState extends ConsumerState<LocationPickerSheet> {
     return SizedBox(
       height: height,
       child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
+        padding: EdgeInsets.only(bottom: sheetBottom(context)),
         child: Builder(
           builder: (context) {
             final tree = ref.watch(locationTreeProvider);
@@ -115,8 +115,10 @@ class _PickerState extends ConsumerState<LocationPickerSheet> {
                       SearchBar(
                         key: const Key('locationSearch'),
                         hintText: 'Search locations',
-                        leading: const Icon(Icons.search),
-                        elevation: const WidgetStatePropertyAll(0),
+                        leading: const Padding(
+                          padding: EdgeInsets.only(left: 8),
+                          child: Icon(Icons.search),
+                        ),
                         onChanged: (v) => setState(() => _query = v),
                       ),
                       if (q.isEmpty && recents.isNotEmpty) ...[
@@ -188,15 +190,9 @@ class _PickerState extends ConsumerState<LocationPickerSheet> {
                                 start: 16.0 + (searching ? 0 : n.depth * 20.0),
                                 end: 16,
                               ),
-                              leading: Icon(
-                                n.children.isEmpty
-                                    ? Icons.inventory_2_outlined
-                                    : Icons.folder_outlined,
-                              ),
+                              leading: Icon(locationIcon(n)),
                               title: Text(searching ? n.path : n.location.name),
-                              trailing: n.itemCount > 0
-                                  ? Text('${n.itemCount}')
-                                  : null,
+                              trailing: Text(itemCountText(n.totalItemCount)),
                               onTap: () => Navigator.pop(
                                 context,
                                 LocationPick(n.location),

@@ -356,7 +356,6 @@ class _LastScanCard extends StatelessWidget {
     };
     return Card(
       key: const Key('lastScanCard'),
-      color: cs.surfaceContainerHigh,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 8, 4),
         child: Column(
@@ -365,7 +364,7 @@ class _LastScanCard extends StatelessWidget {
               liveRegion: true,
               child: Row(
                 children: [
-                  ProductImage(url: p.imageUrl, size: 44),
+                  ProductImage(name: p.name, url: p.imageUrl, size: 44),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(

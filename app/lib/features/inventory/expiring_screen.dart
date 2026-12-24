@@ -118,11 +118,12 @@ class _ExpiringRow extends ConsumerWidget {
       view: view,
       today: today,
       actions: [
-        TextButton.icon(
+        IconButton(
+          tooltip: 'Move ${view.product.name}',
           onPressed: () => actions.move(context, view),
           icon: const Icon(Icons.drive_file_move_outlined),
-          label: const Text('Move'),
         ),
+        const SizedBox(width: 4),
         FilledButton.tonalIcon(
           key: ValueKey('used-${view.item.id}'),
           onPressed: () => measured
@@ -131,7 +132,6 @@ class _ExpiringRow extends ConsumerWidget {
           icon: const Icon(Icons.check),
           label: Text(measured ? 'Update amount' : 'Used one'),
         ),
-        const SizedBox(width: 4),
       ],
     );
   }

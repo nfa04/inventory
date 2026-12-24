@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:home_inventory/app/theme.dart';
 import 'package:home_inventory/core/prefs.dart';
+import 'package:home_inventory/features/common/expiry.dart';
+import 'package:home_inventory/features/common/item_row.dart';
 import 'package:home_inventory/features/inventory/inventory_providers.dart';
 import 'package:home_inventory/features/scan/code_scanner.dart';
 import 'package:home_inventory/features/scan/scan_controller.dart';
@@ -314,5 +317,149 @@ void main() {
     expect(find.byKey(const Key('inventoryTable')), findsNothing);
     expect(h.container.read(uiPrefsProvider).inventoryGrouped, isTrue);
     await h.stop();
+  });
+
+  testWidgets('wide layout: details open beside the table and close', (
+    tester,
+  ) async {
+    final h = await AppHarness.start(
+      tester,
+      size: const Size(1300, 900),
+      seed: _seed,
+    );
+    final table = find.byKey(const Key('inventoryTable'));
+    final full = tester.getSize(table).width;
+    expect(find.byKey(const Key('closePane')), findsNothing);
+    await h.tap(find.byKey(ValueKey('item-$beans')));
+    expect(find.byKey(const Key('qtyValue')), findsOneWidget);
+    expect(tester.getSize(table).width, lessThan(full)); // still a table
+    await h.tap(find.byKey(const Key('closePane')));
+    expect(find.byKey(const Key('qtyValue')), findsNothing);
+    expect(tester.getSize(table).width, full);
+    await h.stop();
+  });
+
+  testWidgets('narrower window: the table stays, an item opens as a page', (
+    tester,
+  ) async {
+    final h = await AppHarness.start(
+      tester,
+      size: const Size(1000, 900),
+      seed: _seed,
+    );
+    expect(find.byKey(const Key('inventoryTable')), findsOneWidget);
+    await h.tap(find.byKey(ValueKey('item-$beans')));
+    expect(find.byKey(const Key('closePane')), findsNothing);
+    expect(find.byType(BackButton), findsOneWidget);
+    await h.stop();
+  });
+
+  testWidgets('the add button hides while scrolling down', (tester) async {
+    final h = await AppHarness.start(
+      tester,
+      seed: (e) async {
+        final l = await e.locations.create('Pantry', null);
+        for (var i = 10; i < 30; i++) {
+          final p = await e.products.create(name: 'Product $i');
+          await e.items.addOne(p.id, l);
+        }
+      },
+    );
+    final add = find.byKey(const Key('addItem'));
+    expect(add, findsOneWidget);
+    await tester.drag(find.text('Product 14'), const Offset(0, -200));
+    await h.settle();
+    expect(add, findsNothing);
+    await tester.drag(find.text('Product 16'), const Offset(0, 60));
+    await h.settle();
+    expect(add, findsOneWidget);
+
+    // Hidden, then a search leaves nothing to scroll: it must come back.
+    await tester.drag(find.text('Product 16'), const Offset(0, -200));
+    await h.settle();
+    expect(add, findsNothing);
+    await h.type(const Key('inventorySearch'), 'Product 29');
+    expect(add, findsOneWidget);
+    await h.stop();
+  });
+
+  testWidgets('the add sheet covers the navigation bar', (tester) async {
+    final h = await AppHarness.start(tester, seed: _seed);
+    await h.tap(find.byKey(const Key('addItem')));
+    expect(find.byKey(const Key('addItemName')), findsOneWidget);
+    expect(_nav('Locations').hitTestable(), findsNothing);
+    await h.stop();
+  });
+
+  testWidgets('opening an item after visiting several tabs', (tester) async {
+    final h = await AppHarness.start(tester, seed: _seed);
+    await h.tap(_nav('Locations'));
+    await h.tap(_nav('Inventory'));
+    await h.tap(find.byKey(ValueKey('item-$beans')));
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('qtyValue')), findsOneWidget);
+    await h.stop();
+  });
+
+  testWidgets('the navigation rail follows window resizing', (tester) async {
+    final h = await AppHarness.start(
+      tester,
+      size: const Size(1300, 900),
+      seed: _seed,
+    );
+    double rail() => tester.getSize(find.byType(NavigationRail)).width;
+    final wide = rail();
+    expect(find.text('Settings'), findsOneWidget);
+    tester.view.physicalSize = const Size(1000, 900);
+    await h.settle();
+    expect(find.text('Settings'), findsNothing);
+    expect(rail(), lessThan(wide - 50)); // not held open by its header
+    tester.view.physicalSize = const Size(1300, 900);
+    await h.settle();
+    expect(find.text('Settings'), findsOneWidget);
+    expect(rail(), wide);
+    expect(tester.takeException(), isNull);
+    await h.stop();
+  });
+
+  test('cards stand out from the page with system colours too', () {
+    for (final b in Brightness.values) {
+      final system = ColorScheme.fromSeed(
+        seedColor: const Color(0xFF7B1FA2),
+        brightness: b,
+      );
+      for (final t in [buildTheme(b), buildTheme(b, system)]) {
+        expect(t.cardTheme.color, isNot(t.scaffoldBackgroundColor));
+      }
+      expect(buildTheme(b, system).colorScheme.primary, system.primary);
+    }
+  });
+
+  test('expiry wording and shortened places', () {
+    expect(expiryLabel(30), 'In 30 d');
+    expect(expiryLabel(31), 'In 1 month');
+    expect(expiryLabel(199), 'In 7 months');
+    expect(expiryLabel(400), 'In 13 months');
+    expect(expiryLabel(1100), 'In 3 years');
+    expect(expiryLabel(-30), 'Expired 30 d ago');
+    expect(expiryLabel(-45), 'Expired 1 month ago');
+    expect(expiryLabel(-400), 'Expired 13 months ago');
+    expect(rowPath('Kitchen › Pantry'), 'Kitchen › Pantry');
+    expect(rowPath('House › Kitchen › Pantry › Box'), '… › Pantry › Box');
+    expect(
+      rowPath('Kitchen › Pantry › Box', within: 'Kitchen'),
+      'Pantry › Box',
+    );
+    expect(
+      rowPath('Kitchenette › Box', within: 'Kitchen'),
+      'Kitchenette › Box',
+    );
+    final now = DateTime(2026, 3, 1, 12);
+    expect(formatWhen(DateTime(2026, 3, 1, 9, 5), now: now), 'Today 09:05');
+    expect(
+      formatWhen(DateTime(2026, 2, 28, 9, 5), now: now),
+      'Yesterday 09:05',
+    );
+    expect(formatWhen(DateTime(2025, 2, 28, 9, 5), now: now), contains('2025'));
   });
 }

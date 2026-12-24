@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import 'package:collection/collection.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
@@ -10,6 +11,21 @@ import '../../data/repos/location_repo.dart';
 final locationTreeProvider = StreamProvider.autoDispose<List<LocationNode>>(
   (ref) => ref.watch(locationRepoProvider).watchTree(),
 );
+
+/// "1 item" / "3 items" / "Empty".
+String itemCountText(int n) => switch (n) {
+  0 => 'Empty',
+  1 => '1 item',
+  _ => '$n items',
+};
+
+/// The icon of a location wherever it is listed: a room at the top, shelves
+/// when it holds other locations, else a box.
+IconData locationIcon(LocationNode n) => n.depth == 0
+    ? Icons.meeting_room_outlined
+    : n.children.isNotEmpty
+    ? Icons.shelves
+    : Icons.inventory_2_outlined;
 
 extension LocationTree on List<LocationNode> {
   List<LocationNode> get allNodes => [for (final r in this) ...r.flatten()];

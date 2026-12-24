@@ -15,7 +15,6 @@ import '../scan/scan_controller.dart' show ScanMode;
 import '../scan/scan_providers.dart';
 import 'location_actions.dart';
 import 'location_providers.dart';
-import 'locations_screen.dart' show itemCountText;
 
 /// One location: what is inside it, and everything you can do with it.
 class LocationDetailScreen extends ConsumerStatefulWidget {
@@ -201,7 +200,7 @@ class _LocationDetailState extends ConsumerState<LocationDetailScreen> {
               for (final c in node.children)
                 ListTile(
                   key: ValueKey('sub-${c.location.id}'),
-                  leading: const Icon(Icons.inventory_2_outlined),
+                  leading: Icon(locationIcon(c)),
                   title: Text(c.location.name),
                   subtitle: Text(itemCountText(c.totalItemCount)),
                   trailing: const Icon(Icons.chevron_right),
@@ -252,6 +251,7 @@ class _LocationDetailState extends ConsumerState<LocationDetailScreen> {
             key: ValueKey('item-${v.item.id}'),
             view: v,
             showLocation: v.item.locationId != node.location.id,
+            within: node.path,
           ),
         );
       },

@@ -7,15 +7,9 @@ import '../../data/repos/location_repo.dart';
 import '../common/app_bar_actions.dart';
 import '../common/empty_state.dart';
 import '../common/errors.dart';
+import '../common/hiding_fab.dart';
 import '../common/new_location_dialog.dart';
 import 'location_providers.dart';
-
-/// "1 item" / "3 items" / "Empty".
-String itemCountText(int n) => switch (n) {
-  0 => 'Empty',
-  1 => '1 item',
-  _ => '$n items',
-};
 
 /// The location tree. Tapping a row always opens that location; the chevron
 /// only shows or hides what is inside.
@@ -52,52 +46,61 @@ class _LocationsScreenState extends ConsumerState<LocationsScreen> {
   @override
   Widget build(BuildContext context) {
     final tree = ref.watch(locationTreeProvider);
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Locations'),
-        actions: [
-          IconButton(
-            tooltip: 'Print labels',
-            icon: const Icon(Icons.print_outlined),
-            onPressed: () => context.push('/labels'),
-          ),
-          ...appBarActions(context),
-        ],
-      ),
-      floatingActionButton: tree.value?.isEmpty ?? true
-          ? null
-          : FloatingActionButton.extended(
-              key: const Key('newLocation'),
-              onPressed: () => showNewLocationDialog(context),
-              icon: const Icon(Icons.add),
-              label: const Text('New location'),
+    return HidingFab(
+      builder: (context, showFab) => Scaffold(
+        appBar: AppBar(
+          title: const Text('Locations'),
+          actions: [
+            IconButton(
+              tooltip: 'Print labels',
+              icon: const Icon(Icons.print_outlined),
+              onPressed: () => context.push('/labels'),
             ),
-      body: tree.when(
-        skipLoadingOnReload: true,
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text(friendlyError(e))),
-        data: (roots) => roots.isEmpty
-            ? EmptyState(
-                icon: Icons.add_location_alt_outlined,
-                title: 'No locations yet',
-                message:
-                    'Add rooms, shelves and boxes to say where things live. '
-                    'Each one can get a printed label to scan.',
-                actions: [
-                  FilledButton.icon(
-                    onPressed: () => showNewLocationDialog(context),
-                    icon: const Icon(Icons.add),
-                    label: const Text('Create your first location'),
-                  ),
-                ],
-              )
-            : _list(roots),
+            ...appBarActions(context),
+          ],
+        ),
+        floatingActionButton: !showFab || (tree.value?.isEmpty ?? true)
+            ? null
+            : FloatingActionButton.extended(
+                heroTag: null, // several tabs are alive at once
+                key: const Key('newLocation'),
+                onPressed: () => showNewLocationDialog(context),
+                icon: const Icon(Icons.add),
+                label: const Text('New location'),
+              ),
+        body: tree.when(
+          skipLoadingOnReload: true,
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => Center(child: Text(friendlyError(e))),
+          data: (roots) => roots.isEmpty
+              ? EmptyState(
+                  icon: Icons.add_location_alt_outlined,
+                  title: 'No locations yet',
+                  message:
+                      'Add rooms, shelves and boxes to say where things live. '
+                      'Each one can get a printed label to scan.',
+                  actions: [
+                    FilledButton.icon(
+                      onPressed: () => showNewLocationDialog(context),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Create your first location'),
+                    ),
+                  ],
+                )
+              : _list(roots),
+        ),
       ),
     );
   }
 
   Widget _list(List<LocationNode> roots) {
-    final rows = _rows(roots);
+    final searching = _query.trim().isNotEmpty;
+    // One card per top-level location; search results share one.
+    final cards = searching
+        ? [_rows(roots)]
+        : [
+            for (final r in roots) _rows([r]),
+          ];
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
@@ -109,7 +112,6 @@ class _LocationsScreenState extends ConsumerState<LocationsScreen> {
               child: SearchBar(
                 key: const Key('locationsSearch'),
                 hintText: 'Search locations',
-                elevation: const WidgetStatePropertyAll(0),
                 leading: const Padding(
                   padding: EdgeInsets.only(left: 8),
                   child: Icon(Icons.search),
@@ -118,15 +120,24 @@ class _LocationsScreenState extends ConsumerState<LocationsScreen> {
               ),
             ),
             Expanded(
-              child: rows.isEmpty
+              child: cards.first.isEmpty
                   ? const EmptyState(
                       icon: Icons.search_off,
                       title: 'No locations found',
                     )
-                  : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 96),
-                      itemCount: rows.length,
-                      itemBuilder: (_, i) => _row(rows[i]),
+                  : ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+                      itemCount: cards.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (_, i) => Card(
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          children: [
+                            for (final n in cards[i])
+                              _row(n, searching: searching),
+                          ],
+                        ),
+                      ),
                     ),
             ),
           ],
@@ -135,31 +146,40 @@ class _LocationsScreenState extends ConsumerState<LocationsScreen> {
     );
   }
 
-  Widget _row(LocationNode n) {
-    final searching = _query.trim().isNotEmpty;
+  Widget _row(LocationNode n, {required bool searching}) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
     final open = _isOpen(n);
-    return Padding(
+    final top = n.depth == 0 && !searching;
+    return ListTile(
       key: ValueKey('loc-${n.location.id}'),
-      padding: EdgeInsetsDirectional.only(start: searching ? 0 : n.depth * 24),
-      child: ListTile(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        contentPadding: const EdgeInsetsDirectional.only(start: 4, end: 12),
-        horizontalTitleGap: 4,
-        leading: searching || n.children.isEmpty
-            ? const SizedBox(
-                width: 48,
-                child: Icon(Icons.inventory_2_outlined, size: 20),
-              )
-            : IconButton(
-                key: ValueKey('toggle-${n.location.id}'),
-                tooltip: open ? 'Collapse' : 'Expand',
-                icon: Icon(open ? Icons.expand_more : Icons.chevron_right),
-                onPressed: () => setState(() => _open[n.location.id] = !open),
-              ),
-        title: Text(searching ? n.path : n.location.name),
-        trailing: Text(itemCountText(n.totalItemCount)),
-        onTap: () => context.push('/locations/${n.location.id}'),
+      contentPadding: EdgeInsetsDirectional.only(
+        start: 12 + (searching ? 0 : n.depth * 24),
+        end: 4,
       ),
+      horizontalTitleGap: 12,
+      leading: CircleAvatar(
+        radius: 20,
+        backgroundColor: top ? cs.primaryContainer : cs.surfaceContainerHigh,
+        foregroundColor: top ? cs.onPrimaryContainer : cs.onSurfaceVariant,
+        child: Icon(locationIcon(n), size: 20),
+      ),
+      title: Text(
+        searching ? n.path : n.location.name,
+        style: top ? tt.titleMedium : null,
+      ),
+      subtitle: Text(itemCountText(n.totalItemCount)),
+      trailing: searching || n.children.isEmpty
+          ? null
+          : IconButton(
+              key: ValueKey('toggle-${n.location.id}'),
+              tooltip: open
+                  ? 'Hide what is inside ${n.location.name}'
+                  : 'Show what is inside ${n.location.name}',
+              icon: Icon(open ? Icons.expand_less : Icons.expand_more),
+              onPressed: () => setState(() => _open[n.location.id] = !open),
+            ),
+      onTap: () => context.push('/locations/${n.location.id}'),
     );
   }
 }

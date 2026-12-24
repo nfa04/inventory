@@ -14,6 +14,7 @@ import '../common/dialogs.dart';
 import '../common/empty_state.dart';
 import '../common/errors.dart';
 import '../common/expiry.dart';
+import '../common/hiding_fab.dart';
 import '../common/item_row.dart';
 import '../common/location_picker.dart';
 import '../common/new_location_dialog.dart';
@@ -23,87 +24,126 @@ import 'add_item_sheet.dart';
 import 'inventory_providers.dart';
 import 'item_detail_screen.dart';
 
-/// Available width from which the list and the item are shown side by side.
-const kDetailPaneMinWidth = 840.0;
 const _paneWidth = 400.0;
 
 /// List width from which a table replaces the rows, and gains a note column.
-const _tableMinWidth = 600.0;
+const _tableMinWidth = 680.0;
 const _tableNoteMinWidth = 860.0;
+
+/// Available width from which "Add item" fits in the app bar.
+const _wideMinWidth = 840.0;
+
+/// Available width from which a tapped item opens beside the table. The table
+/// must still fit then, so that selecting never turns it into another layout.
+const kDetailPaneMinWidth = _tableMinWidth + _paneWidth + 1;
 
 class InventoryScreen extends ConsumerWidget {
   const InventoryScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return LayoutBuilder(
-      builder: (context, c) {
-        final wide = c.maxWidth >= kDetailPaneMinWidth;
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('Inventory'),
-            actions: [
-              if (wide)
-                FilledButton.icon(
-                  key: const Key('addItem'),
-                  onPressed: () => showAddItemSheet(context),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add item'),
+    // Before the first location exists, creating it is the only next step.
+    final firstRun = ref.watch(locationTreeProvider).value?.isEmpty ?? false;
+    final selected = ref.watch(selectedItemProvider);
+    return HidingFab(
+      builder: (context, showFab) => LayoutBuilder(
+        builder: (context, c) {
+          final wide = c.maxWidth >= _wideMinWidth;
+          final selectable = c.maxWidth >= kDetailPaneMinWidth;
+          final pane = selectable && selected != null;
+          return Scaffold(
+            appBar: AppBar(
+              title: const Text('Inventory'),
+              actions: [
+                if (wide && !firstRun)
+                  FilledButton.icon(
+                    key: const Key('addItem'),
+                    onPressed: () => showAddItemSheet(context),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add item'),
+                  ),
+                if (wide) const SizedBox(width: 8),
+                ...appBarActions(context),
+              ],
+            ),
+            floatingActionButton: wide || firstRun || !showFab
+                ? null
+                : FloatingActionButton.extended(
+                    heroTag: null, // several tabs are alive at once
+                    key: const Key('addItem'),
+                    onPressed: () => showAddItemSheet(context),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add item'),
+                  ),
+            // Always a row, so the list keeps its place when the pane opens.
+            body: Row(
+              children: [
+                Expanded(
+                  child: _Browser(
+                    width: c.maxWidth - (pane ? _paneWidth + 1 : 0),
+                    selectable: selectable,
+                    showSearch: !firstRun,
+                  ),
                 ),
-              if (wide) const SizedBox(width: 8),
-              ...appBarActions(context),
-            ],
-          ),
-          floatingActionButton: wide
-              ? null
-              : FloatingActionButton.extended(
-                  key: const Key('addItem'),
-                  onPressed: () => showAddItemSheet(context),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add item'),
-                ),
-          body: wide
-              ? Row(
-                  children: [
-                    Expanded(
-                      child: _Browser(
-                        width: c.maxWidth - _paneWidth - 1,
-                        selectable: true,
-                      ),
-                    ),
-                    const VerticalDivider(width: 1),
-                    const SizedBox(width: _paneWidth, child: _DetailPane()),
-                  ],
-                )
-              : _Browser(width: c.maxWidth, selectable: false),
-        );
-      },
+                if (pane) ...[
+                  const VerticalDivider(width: 1),
+                  SizedBox(
+                    width: _paneWidth,
+                    child: _DetailPane(itemId: selected),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }
 
 class _DetailPane extends ConsumerWidget {
-  const _DetailPane();
+  const _DetailPane({required this.itemId});
+  final String itemId;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final id = ref.watch(selectedItemProvider);
-    return id == null
-        ? const EmptyState(
-            icon: Icons.touch_app_outlined,
-            title: 'Select an item',
-            message: 'Its details and history appear here.',
-          )
-        : ItemDetailView(key: ValueKey(id), itemId: id, embedded: true);
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+          child: Row(
+            children: [
+              IconButton(
+                key: const Key('closePane'),
+                tooltip: 'Close details',
+                icon: const Icon(Icons.close),
+                onPressed: () =>
+                    ref.read(selectedItemProvider.notifier).select(null),
+              ),
+              const Spacer(),
+              ItemMenu(itemId: itemId, embedded: true),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ItemDetailView(key: ValueKey(itemId), itemId: itemId),
+        ),
+      ],
+    );
   }
 }
 
 /// Search, filters and the resulting list or table.
 class _Browser extends ConsumerWidget {
-  const _Browser({required this.width, required this.selectable});
+  const _Browser({
+    required this.width,
+    required this.selectable,
+    required this.showSearch,
+  });
   final double width;
 
   /// Tapping selects for the detail pane instead of opening a page.
   final bool selectable;
+  final bool showSearch;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -114,9 +154,12 @@ class _Browser extends ConsumerWidget {
         ? ref.read(selectedItemProvider.notifier).select
         : (String id) => context.push('/item/$id');
 
+    final table = width >= _tableMinWidth && !filter.groupByProduct;
+
     return Column(
       children: [
-        const _SearchAndFilters(),
+        // The table is sorted with its own headers.
+        if (showSearch) _SearchAndFilters(showSort: !table),
         Expanded(
           child: items.when(
             // Keep the old rows while typing instead of flashing a spinner.
@@ -127,12 +170,14 @@ class _Browser extends ConsumerWidget {
                 ? const _Empty()
                 : RefreshIndicator(
                     onRefresh: () => ref.read(syncEngineProvider).syncNow(),
-                    child: width >= _tableMinWidth && !filter.groupByProduct
+                    child: table
                         ? _ItemTable(
                             items: data,
                             selectedId: selected,
                             onSelect: onSelect,
-                            showNote: width >= _tableNoteMinWidth,
+                            showNote:
+                                width >= _tableNoteMinWidth &&
+                                data.any((v) => (v.item.note ?? '').isNotEmpty),
                           )
                         : _ItemList(
                             items: data,
@@ -209,7 +254,8 @@ class _Empty extends ConsumerWidget {
 }
 
 class _SearchAndFilters extends ConsumerStatefulWidget {
-  const _SearchAndFilters();
+  const _SearchAndFilters({required this.showSort});
+  final bool showSort;
   @override
   ConsumerState<_SearchAndFilters> createState() => _SearchAndFiltersState();
 }
@@ -268,7 +314,6 @@ class _SearchAndFiltersState extends ConsumerState<_SearchAndFilters> {
               key: const Key('inventorySearch'),
               controller: _search,
               hintText: 'Search name, brand, place or note',
-              elevation: const WidgetStatePropertyAll(0),
               leading: const Padding(
                 padding: EdgeInsets.only(left: 8),
                 child: Icon(Icons.search),
@@ -319,37 +364,38 @@ class _SearchAndFiltersState extends ConsumerState<_SearchAndFilters> {
                             ctl.update((f) => f.copyWith(clearLocation: true)),
                       ),
               ),
-              _slot(
-                MenuAnchor(
-                  menuChildren: [
-                    for (final s in ItemSort.values)
-                      MenuItemButton(
-                        key: ValueKey('sort-${s.name}'),
-                        leadingIcon: Icon(
-                          filter.sort != s
-                              ? null
-                              : filter.descending
-                              ? Icons.arrow_downward
-                              : Icons.arrow_upward,
+              if (widget.showSort)
+                _slot(
+                  MenuAnchor(
+                    menuChildren: [
+                      for (final s in ItemSort.values)
+                        MenuItemButton(
+                          key: ValueKey('sort-${s.name}'),
+                          leadingIcon: Icon(
+                            filter.sort != s
+                                ? null
+                                : filter.descending
+                                ? Icons.arrow_downward
+                                : Icons.arrow_upward,
+                          ),
+                          onPressed: () => ctl.sortBy(s),
+                          child: Text(s.label),
                         ),
-                        onPressed: () => ctl.sortBy(s),
-                        child: Text(s.label),
+                    ],
+                    builder: (context, menu, _) => ActionChip(
+                      key: const Key('sortChip'),
+                      avatar: Icon(
+                        filter.descending
+                            ? Icons.arrow_downward
+                            : Icons.arrow_upward,
+                        size: 18,
                       ),
-                  ],
-                  builder: (context, menu, _) => ActionChip(
-                    key: const Key('sortChip'),
-                    avatar: Icon(
-                      filter.descending
-                          ? Icons.arrow_downward
-                          : Icons.arrow_upward,
-                      size: 18,
+                      label: Text('Sort: ${filter.sort.label}'),
+                      tooltip: 'Sort order',
+                      onPressed: () => menu.isOpen ? menu.close() : menu.open(),
                     ),
-                    label: Text('Sort: ${filter.sort.label}'),
-                    tooltip: 'Sort order',
-                    onPressed: () => menu.isOpen ? menu.close() : menu.open(),
                   ),
                 ),
-              ),
               _slot(
                 MenuAnchor(
                   menuChildren: [
@@ -456,6 +502,9 @@ class _ProductGroupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = views.first.product;
+    final tt = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final places = views.map((v) => v.item.locationId).toSet().length;
     // Units may differ between entries: only add up what can be added.
     final total = views
         .groupFoldBy<String, double>(
@@ -471,9 +520,14 @@ class _ProductGroupCard extends StatelessWidget {
         shape: const Border(),
         collapsedShape: const Border(),
         tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-        leading: ProductImage(url: p.imageUrl, size: 48),
-        title: Text(p.name),
-        subtitle: Text('$total in ${views.length} entries'),
+        leading: ProductImage(name: p.name, url: p.imageUrl, size: 48),
+        title: Text(p.name, style: tt.titleMedium),
+        subtitle: Text(
+          places == views.length
+              ? '$total in $places places'
+              : '$total in ${views.length} entries',
+          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+        ),
         children: [for (final v in views) row(v)],
       ),
     );
@@ -494,7 +548,7 @@ class _ItemTable extends ConsumerWidget {
   final bool showNote;
 
   static const _qtyWidth = 160.0;
-  static const _expiryWidth = 140.0;
+  static const _expiryWidth = 176.0;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -548,87 +602,107 @@ class _ItemTable extends ConsumerWidget {
       ),
     );
 
-    return Column(
+    return Card(
       key: const Key('inventoryTable'),
-      children: [
-        line([
-          header('Product', ItemSort.name),
-          header('Location', ItemSort.location),
-          header('Quantity', ItemSort.quantity),
-          header('Expires', ItemSort.expiry),
-          Text(
-            'Note',
-            style: tt.labelLarge?.copyWith(color: cs.onSurfaceVariant),
-          ),
-        ]),
-        const Divider(height: 1),
-        Expanded(
-          child: ListView.separated(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.only(bottom: 96),
-            itemCount: items.length,
-            separatorBuilder: (_, _) => Divider(
-              height: 1,
-              color: cs.outlineVariant.withValues(alpha: 0.4),
+      clipBehavior: Clip.antiAlias,
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      child: Column(
+        children: [
+          line([
+            header('Product', ItemSort.name),
+            header('Location', ItemSort.location),
+            header('Quantity', ItemSort.quantity),
+            header('Expires', ItemSort.expiry),
+            Text(
+              'Note',
+              style: tt.labelLarge?.copyWith(color: cs.onSurfaceVariant),
             ),
-            itemBuilder: (context, i) {
-              final v = items[i];
-              final days = v.daysUntilExpiry();
-              return Material(
-                key: ValueKey('item-${v.item.id}'),
-                color: v.item.id == selectedId
-                    ? cs.secondaryContainer
-                    : Colors.transparent,
-                child: InkWell(
-                  onTap: () => onSelect(v.item.id),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: line([
-                      Row(
-                        children: [
-                          ProductImage(
-                            url: v.product.imageUrl,
-                            size: 36,
-                            radius: 8,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              v.product.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
+          ]),
+          const Divider(height: 1),
+          Expanded(
+            child: ListView.separated(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.only(bottom: 96),
+              itemCount: items.length,
+              separatorBuilder: (_, _) => Divider(
+                height: 1,
+                color: cs.outlineVariant.withValues(alpha: 0.4),
+              ),
+              itemBuilder: (context, i) {
+                final v = items[i];
+                final days = v.daysUntilExpiry();
+                return Material(
+                  key: ValueKey('item-${v.item.id}'),
+                  color: v.item.id == selectedId
+                      ? cs.secondaryContainer
+                      : Colors.transparent,
+                  child: InkWell(
+                    onTap: () => onSelect(v.item.id),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: line([
+                        Row(
+                          children: [
+                            ProductImage(
+                              name: v.product.name,
+                              url: v.product.imageUrl,
+                              size: 36,
+                              radius: 8,
                             ),
-                          ),
-                        ],
-                      ),
-                      Text(
-                        v.locationPath,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: QuantityStepper(view: v),
-                      ),
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: days == null
-                            ? const Text('—')
-                            : ExpiryChip(days: days),
-                      ),
-                      Text(
-                        v.item.note ?? '',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ]),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    v.product.name,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: tt.titleSmall,
+                                  ),
+                                  if ((v.product.brand ?? '').isNotEmpty)
+                                    Text(
+                                      v.product.brand!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: tt.bodySmall?.copyWith(
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          v.locationPath,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: QuantityStepper(view: v),
+                        ),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: days == null
+                              ? const Text('—')
+                              : ExpiryTag(days: days),
+                        ),
+                        Text(
+                          v.item.note ?? '',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ]),
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

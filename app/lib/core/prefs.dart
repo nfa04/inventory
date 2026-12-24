@@ -5,9 +5,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// When the scan session asks for an expiry date after an "add" scan.
 enum ExpiryPromptMode {
-  always('Always ask'),
-  newProducts('Only for new products'),
-  never('Never ask');
+  always('Always'),
+  newProducts('New products'),
+  never('Never');
 
   const ExpiryPromptMode(this.label);
   final String label;

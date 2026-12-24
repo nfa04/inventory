@@ -12,15 +12,38 @@ ExpiryUrgency expiryUrgency(int days) {
 }
 
 String expiryLabel(int days) {
+  if (days < -30) return 'Expired ${_longSpan(-days)} ago';
   if (days < -1) return 'Expired ${-days} d ago';
   if (days == -1) return 'Expired yesterday';
   if (days == 0) return 'Expires today';
   if (days == 1) return 'Tomorrow';
-  return 'In $days d';
+  if (days <= 30) return 'In $days d';
+  return 'In ${_longSpan(days)}';
+}
+
+/// More than 30 days, in months or years.
+String _longSpan(int days) {
+  final months = (days / 30.44).round();
+  if (months == 1) return '1 month';
+  if (months < 24) return '$months months';
+  return '${(days / 365.25).round()} years';
 }
 
 final _dateFmt = DateFormat.yMMMd();
 String formatDate(DateTime d) => _dateFmt.format(d);
+
+/// "Today 14:05", "Yesterday 14:05", else the date and time.
+String formatWhen(DateTime at, {DateTime? now}) {
+  final d = at.toLocal();
+  final n = now ?? DateTime.now();
+  final time = DateFormat.Hm().format(d);
+  bool sameDay(DateTime x) =>
+      d.year == x.year && d.month == x.month && d.day == x.day;
+  if (sameDay(n)) return 'Today $time';
+  if (sameDay(DateTime(n.year, n.month, n.day - 1))) return 'Yesterday $time';
+  final date = d.year == n.year ? DateFormat.MMMd() : _dateFmt;
+  return '${date.format(d)}, $time';
+}
 
 /// Tonal chip colored by urgency (error / tertiary / neutral containers).
 class ExpiryChip extends StatelessWidget {
@@ -61,6 +84,30 @@ class ExpiryChip extends StatelessWidget {
       side: BorderSide.none,
       visualDensity: VisualDensity.compact,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+  }
+}
+
+/// Expiry inside a list: a chip while it matters, quiet text when far off.
+class ExpiryTag extends StatelessWidget {
+  const ExpiryTag({super.key, required this.days, this.prefix = ''});
+  final int days;
+
+  /// Put before the text form, e.g. "Expires ".
+  final String prefix;
+
+  @override
+  Widget build(BuildContext context) {
+    if (expiryUrgency(days) != ExpiryUrgency.later) {
+      return ExpiryChip(days: days);
+    }
+    final label = expiryLabel(days);
+    return Text(
+      prefix.isEmpty
+          ? label
+          : '$prefix${label[0].toLowerCase()}${label.substring(1)}',
+      style: Theme.of(context).textTheme.bodySmall
+          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
     );
   }
 }

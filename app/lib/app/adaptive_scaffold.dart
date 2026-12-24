@@ -31,6 +31,9 @@ class AppDestination {
   );
 }
 
+/// Width of the navigation rail when it shows labels beside the icons.
+const kRailExtendedWidth = 208.0;
+
 /// Adaptive navigation: compact -> NavigationBar, medium -> NavigationRail,
 /// expanded -> extended NavigationRail (wide screens), body beside it.
 class AdaptiveScaffold extends StatelessWidget {
@@ -77,11 +80,20 @@ class AdaptiveScaffold extends StatelessWidget {
           );
         }
         final extended = c.maxWidth >= 1200;
+        final cs = Theme.of(context).colorScheme;
+        final tt = Theme.of(context).textTheme;
         return Scaffold(
           body: Row(
             children: [
               NavigationRail(
                 extended: extended,
+                minExtendedWidth: kRailExtendedWidth,
+                selectedLabelTextStyle: extended
+                    ? tt.labelLarge?.copyWith(color: cs.onSurface)
+                    : null,
+                unselectedLabelTextStyle: extended
+                    ? tt.labelLarge?.copyWith(color: cs.onSurfaceVariant)
+                    : null,
                 selectedIndex: selectedIndex,
                 onDestinationSelected: onSelected,
                 labelType: extended
@@ -108,7 +120,6 @@ class AdaptiveScaffold extends StatelessWidget {
                     ),
                 ],
               ),
-              const VerticalDivider(width: 1, thickness: 1),
               Expanded(child: body),
             ],
           ),

@@ -109,8 +109,10 @@ class _ManualCodeInputState extends State<ManualCodeInput> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return ColoredBox(
-      color: cs.surfaceContainerLow,
-      child: Center(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      // At the top, so nothing jumps when the result card appears below.
+      child: Align(
+        alignment: Alignment.topCenter,
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
@@ -149,7 +151,6 @@ class _ManualCodeInputState extends State<ManualCodeInput> {
                       icon: const Icon(Icons.keyboard_return),
                       onPressed: () => _submit(_controller.text),
                     ),
-                    border: const OutlineInputBorder(),
                   ),
                 ),
               ],

@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../common/dialogs.dart';
 import '../common/expiry.dart';
 import '../common/product_image.dart';
 import '../inventory/add_item_sheet.dart' show productUnits;
@@ -21,6 +22,7 @@ Future<ExpiryChoice> showExpirySheet(
 }) async {
   final r = await showModalBottomSheet<ExpiryChoice>(
     context: context,
+    useRootNavigator: true,
     showDragHandle: true,
     constraints: const BoxConstraints(maxWidth: 560),
     builder: (ctx) => _ExpirySheet(productName: productName, today: today),
@@ -113,6 +115,7 @@ Future<QuickAddResult?> showQuickAddSheet(
 }) {
   return showModalBottomSheet<QuickAddResult>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     showDragHandle: true,
     useSafeArea: true,
@@ -157,12 +160,7 @@ class _QuickAddSheetState extends State<_QuickAddSheet> {
     final l = widget.lookup;
     final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        24,
-        0,
-        24,
-        24 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
+      padding: EdgeInsets.fromLTRB(24, 0, 24, 24 + sheetBottom(context)),
       child: SingleChildScrollView(
         child: Form(
           key: _form,
@@ -173,7 +171,12 @@ class _QuickAddSheetState extends State<_QuickAddSheet> {
               Row(
                 children: [
                   if (l?.imageUrl != null) ...[
-                    ProductImage(url: l!.imageUrl, size: 72, radius: 14),
+                    ProductImage(
+                      name: l!.name,
+                      url: l.imageUrl,
+                      size: 72,
+                      radius: 14,
+                    ),
                     const SizedBox(width: 16),
                   ],
                   Expanded(
