@@ -10,6 +10,7 @@ import 'features/inventory/expiring_screen.dart';
 import 'features/inventory/inventory_screen.dart';
 import 'features/inventory/item_detail_screen.dart';
 import 'features/locations/label_print_screen.dart';
+import 'features/locations/location_detail_screen.dart';
 import 'features/locations/locations_screen.dart';
 import 'features/scan/scan_screen.dart';
 import 'features/settings/settings_screen.dart';
@@ -74,14 +75,15 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/locations',
                 builder: (_, _) => const LocationsScreen(),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/settings',
-                builder: (_, _) => const SettingsScreen(),
+                routes: [
+                  GoRoute(
+                    path: ':id',
+                    builder: (_, s) => LocationDetailScreen(
+                      key: ValueKey(s.pathParameters['id']),
+                      locationId: s.pathParameters['id']!,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -91,6 +93,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/item/:id',
         builder: (_, s) => ItemDetailScreen(itemId: s.pathParameters['id']!),
       ),
+      GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
       GoRoute(path: '/labels', builder: (_, _) => const LabelPrintScreen()),
       GoRoute(path: '/users', builder: (_, _) => const UsersScreen()),
       GoRoute(

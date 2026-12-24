@@ -11,10 +11,24 @@ WindowSize windowSizeFor(double width) {
 }
 
 class AppDestination {
-  const AppDestination(this.label, this.icon, this.selectedIcon);
+  const AppDestination(
+    this.label,
+    this.icon,
+    this.selectedIcon, {
+    this.badge = 0,
+  });
   final String label;
   final IconData icon;
   final IconData selectedIcon;
+
+  /// Count shown on the icon; hidden when 0.
+  final int badge;
+
+  Widget iconWidget({bool selected = false}) => Badge(
+    isLabelVisible: badge > 0,
+    label: Text('$badge'),
+    child: Icon(selected ? selectedIcon : icon),
+  );
 }
 
 /// Adaptive navigation: compact -> NavigationBar, medium -> NavigationRail,
@@ -54,8 +68,8 @@ class AdaptiveScaffold extends StatelessWidget {
               destinations: [
                 for (final d in destinations)
                   NavigationDestination(
-                    icon: Icon(d.icon),
-                    selectedIcon: Icon(d.selectedIcon),
+                    icon: d.iconWidget(),
+                    selectedIcon: d.iconWidget(selected: true),
                     label: d.label,
                   ),
               ],
@@ -88,8 +102,8 @@ class AdaptiveScaffold extends StatelessWidget {
                 destinations: [
                   for (final d in destinations)
                     NavigationRailDestination(
-                      icon: Icon(d.icon),
-                      selectedIcon: Icon(d.selectedIcon),
+                      icon: d.iconWidget(),
+                      selectedIcon: d.iconWidget(selected: true),
                       label: Text(d.label),
                     ),
                 ],

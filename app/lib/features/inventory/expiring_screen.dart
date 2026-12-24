@@ -3,9 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/repos/item_repo.dart';
+import '../common/app_bar_actions.dart';
+import '../common/dialogs.dart';
+import '../common/empty_state.dart';
 import '../common/errors.dart';
-import '../common/sync_indicator.dart';
-import 'expiring_list.dart';
+import '../common/item_actions.dart';
+import '../common/item_row.dart';
 import 'inventory_providers.dart';
 
 class ExpiringScreen extends ConsumerWidget {
@@ -17,7 +20,7 @@ class ExpiringScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Expiring soon'),
-        actions: const [SyncIndicator(), SizedBox(width: 4)],
+        actions: appBarActions(context),
       ),
       body: async.when(
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -37,22 +40,9 @@ class ExpiringList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (items.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.check_circle_outline,
-              size: 64,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Nothing expires in the next 7 days',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ],
-        ),
+      return const EmptyState(
+        icon: Icons.check_circle_outline,
+        title: 'Nothing expires in the next 7 days',
       );
     }
     final sections = <(String, List<ItemView>)>[
@@ -103,13 +93,45 @@ class ExpiringList extends StatelessWidget {
                   for (final v in s.$2)
                     SizedBox(
                       width: w,
-                      child: ItemCardForExpiry(view: v, today: today),
+                      child: _ExpiringRow(view: v, today: today),
                     ),
                 ],
               );
             },
           ),
         ],
+      ],
+    );
+  }
+}
+
+class _ExpiringRow extends ConsumerWidget {
+  const _ExpiringRow({required this.view, this.today});
+  final ItemView view;
+  final DateTime? today;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final actions = ref.read(itemActionsProvider);
+    final measured = isMeasuredUnit(view.item.unit);
+    return ItemRow(
+      view: view,
+      today: today,
+      actions: [
+        TextButton.icon(
+          onPressed: () => actions.move(context, view),
+          icon: const Icon(Icons.drive_file_move_outlined),
+          label: const Text('Move'),
+        ),
+        FilledButton.tonalIcon(
+          key: ValueKey('used-${view.item.id}'),
+          onPressed: () => measured
+              ? actions.setQuantity(context, view)
+              : actions.adjust(context, view, -1),
+          icon: const Icon(Icons.check),
+          label: Text(measured ? 'Update amount' : 'Used one'),
+        ),
+        const SizedBox(width: 4),
       ],
     );
   }

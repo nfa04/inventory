@@ -89,7 +89,7 @@ Traefik: add labels to the `server` service (and attach it to Traefik's network)
 ### First login
 
 Open `https://inventory.example.com/`, log in with `ADMIN_BOOTSTRAP_USER` / `ADMIN_BOOTSTRAP_PASSWORD`
-from your `.env`, then create accounts for the rest of the household under Settings.
+from your `.env`, then create accounts for the rest of the household under Settings (gear button).
 
 ## Installing the app on a phone
 
@@ -112,12 +112,17 @@ In the app, enter your server URL (`https://inventory.example.com`) and log in.
 
 ## First steps
 
-1. **Create locations** (Locations tab): rooms, shelves, boxes. Nest them as deep as you like.
-2. **Print labels:** open a location and choose Print label (PDF label sheets). Stick them on the shelves.
-   You can also assign an existing code to a location.
+1. **Create locations** (Locations tab): rooms, shelves, boxes. Nest them as deep as you like. Tap a location
+   to see what is in it, scan or add items into it, and rename, move or label it from its menu.
+2. **Print labels:** choose *Show or print label* in a location's menu, or the printer button for whole sheets
+   (PDF). Stick them on the shelves. *Use an existing sticker* assigns a code you already have.
 3. **Scan session:** open Scan, scan a location label (it stays selected), then scan products. Pick
-   add, remove or move mode. A product the server does not know is looked up on Open Food Facts, or you
-   can add it by hand and set an expiry date.
+   Add, Remove or Move. A product the server does not know is looked up on Open Food Facts, or you
+   can add it by hand and set an expiry date. The card at the bottom shows the last scan, with its count and Undo.
+4. **Without a barcode:** use *Add item* in the Inventory tab. Change quantities directly in the list; open an
+   item to edit its name, brand, unit, expiry date or note.
+
+Settings are behind the gear button.
 
 ## Configuration
 

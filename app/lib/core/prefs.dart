@@ -13,6 +13,17 @@ enum ExpiryPromptMode {
   final String label;
 }
 
+/// Order of the inventory list.
+enum ItemSort {
+  name('Name'),
+  expiry('Expiry date'),
+  quantity('Quantity'),
+  location('Location');
+
+  const ItemSort(this.label);
+  final String label;
+}
+
 /// UI preferences persisted in shared_preferences.
 class UiPrefs {
   UiPrefs(this._p);
@@ -22,6 +33,25 @@ class UiPrefs {
   static const _kExpiry = 'ui.expiryPrompt';
   static const _kLastLocation = 'ui.lastLocationId';
   static const _kRecent = 'ui.recentLocationIds';
+  static const _kSort = 'ui.inventorySort';
+  static const _kSortDesc = 'ui.inventorySortDescending';
+  static const _kGroup = 'ui.inventoryGroup';
+
+  ItemSort get inventorySort => ItemSort.values.firstWhere(
+    (s) => s.name == _p.getString(_kSort),
+    orElse: () => ItemSort.name,
+  );
+  bool get inventorySortDescending => _p.getBool(_kSortDesc) ?? false;
+  bool get inventoryGrouped => _p.getBool(_kGroup) ?? false;
+  Future<void> setInventoryView(
+    ItemSort sort, {
+    required bool descending,
+    required bool grouped,
+  }) async {
+    await _p.setString(_kSort, sort.name);
+    await _p.setBool(_kSortDesc, descending);
+    await _p.setBool(_kGroup, grouped);
+  }
 
   ThemeMode get themeMode => ThemeMode.values.firstWhere(
     (m) => m.name == _p.getString(_kTheme),

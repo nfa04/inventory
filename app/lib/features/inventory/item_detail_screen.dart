@@ -7,14 +7,18 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
 import '../../data/repos/item_repo.dart';
+import '../common/dialogs.dart';
 import '../common/errors.dart';
 import '../common/expiry.dart';
-import '../common/location_picker.dart';
+import '../common/item_actions.dart';
 import '../common/product_image.dart';
+import 'edit_product_sheet.dart';
 import 'inventory_providers.dart';
-import 'inventory_screen.dart' show qtyText;
 
 const offAttribution = 'Product data © Open Food Facts contributors, ODbL';
+
+/// History entries shown before "Show all".
+const _historyPreview = 5;
 
 class ItemDetailScreen extends StatelessWidget {
   const ItemDetailScreen({super.key, required this.itemId});
@@ -22,14 +26,67 @@ class ItemDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Item')),
+      appBar: AppBar(actions: [_ItemMenu(itemId: itemId)]),
       body: ItemDetailView(itemId: itemId),
     );
   }
 }
 
+/// Edit and delete buttons for one item.
+class _ItemMenu extends ConsumerWidget {
+  const _ItemMenu({required this.itemId, this.embedded = false});
+  final String itemId;
+  final bool embedded;
+
+  Future<void> _delete(BuildContext context, WidgetRef ref, ItemView v) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final repo = ref.read(itemRepoProvider);
+    final selection = ref.read(selectedItemProvider.notifier);
+    final ok = await confirmDelete(
+      context,
+      title: 'Delete ${v.product.name}?',
+      message:
+          'This removes the entry in ${v.locationPath} on all devices. '
+          'If you only used it up, set the quantity to 0 instead.',
+    );
+    if (!ok) return;
+    await guarded(messenger, () async {
+      await repo.delete(itemId);
+      if (embedded) {
+        selection.select(null);
+      } else if (context.mounted && context.canPop()) {
+        context.pop();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final v = ref.watch(itemViewProvider(itemId)).value;
+    if (v == null) return const SizedBox.shrink();
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          key: const Key('editProduct'),
+          tooltip: 'Edit name, brand and unit',
+          icon: const Icon(Icons.edit_outlined),
+          onPressed: () => showEditProductSheet(context, v),
+        ),
+        IconButton(
+          key: const Key('deleteItem'),
+          tooltip: 'Delete item',
+          icon: const Icon(Icons.delete_outline),
+          onPressed: () => _delete(context, ref, v),
+        ),
+        const SizedBox(width: 4),
+      ],
+    );
+  }
+}
+
 /// Item details + actions. [embedded] is the right-hand pane on wide layouts.
-class ItemDetailView extends ConsumerWidget {
+class ItemDetailView extends ConsumerStatefulWidget {
   const ItemDetailView({
     super.key,
     required this.itemId,
@@ -38,69 +95,47 @@ class ItemDetailView extends ConsumerWidget {
   final String itemId;
   final bool embedded;
 
-  Future<void> _run(BuildContext context, Future<void> Function() f) async {
-    try {
-      await f();
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(friendlyError(e))));
-      }
-    }
-  }
+  @override
+  ConsumerState<ItemDetailView> createState() => _ItemDetailViewState();
+}
 
-  void _undoSnack(
-    BuildContext context,
-    WidgetRef ref,
-    String text,
-    UndoToken token,
-  ) {
-    final m = ScaffoldMessenger.of(context);
-    m.clearSnackBars();
-    m.showSnackBar(
-      SnackBar(
-        content: Text(text),
-        action: SnackBarAction(
-          label: 'Undo',
-          onPressed: () => ref.read(itemRepoProvider).undo(token),
-        ),
-      ),
-    );
-  }
+class _ItemDetailViewState extends ConsumerState<ItemDetailView> {
+  bool _allHistory = false;
+
+  ItemRepo get _repo => ref.read(itemRepoProvider);
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final async = ref.watch(itemViewProvider(itemId));
-    return async.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(child: Text(friendlyError(e))),
-      data: (v) {
-        if (v == null) {
-          return const Center(child: Text('This item no longer exists.'));
-        }
-        return _body(context, ref, v);
-      },
-    );
+  Widget build(BuildContext context) {
+    return ref
+        .watch(itemViewProvider(widget.itemId))
+        .when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => Center(child: Text(friendlyError(e))),
+          data: (v) => v == null
+              ? const Center(child: Text('This item no longer exists.'))
+              : _body(v),
+        );
   }
 
-  Widget _body(BuildContext context, WidgetRef ref, ItemView v) {
-    final repo = ref.read(itemRepoProvider);
+  Widget _body(ItemView v) {
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
-    final days = v.daysUntilExpiry();
-    final history = ref.watch(historyProvider(itemId));
-
+    final muted = tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant);
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
+            if (widget.embedded)
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: _ItemMenu(itemId: widget.itemId, embedded: true),
+              ),
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ProductImage(url: v.product.imageUrl, size: 96, radius: 16),
+                ProductImage(url: v.product.imageUrl, size: 88, radius: 16),
                 const SizedBox(width: 16),
                 Expanded(
                   child: Column(
@@ -108,7 +143,7 @@ class ItemDetailView extends ConsumerWidget {
                     children: [
                       Text(v.product.name, style: tt.headlineSmall),
                       if ((v.product.brand ?? '').isNotEmpty)
-                        Text(v.product.brand!, style: tt.titleSmall),
+                        Text(v.product.brand!, style: muted),
                       if ((v.product.barcode ?? '').isNotEmpty)
                         Text(
                           v.product.barcode!,
@@ -121,189 +156,14 @@ class ItemDetailView extends ConsumerWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Quantity', style: tt.titleMedium),
-                    Row(
-                      children: [
-                        IconButton.filledTonal(
-                          key: const Key('qtyMinus'),
-                          tooltip: 'Remove one',
-                          icon: const Icon(Icons.remove),
-                          onPressed: v.item.quantity <= 0
-                              ? null
-                              : () => _run(context, () async {
-                                  final t = await repo.adjust(itemId, -1);
-                                  if (context.mounted) {
-                                    _undoSnack(
-                                      context,
-                                      ref,
-                                      '−1 ${v.product.name}',
-                                      t,
-                                    );
-                                  }
-                                }),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Text(
-                            qtyText(v.quantity, v.item.unit),
-                            key: const Key('qtyValue'),
-                            style: tt.headlineMedium,
-                          ),
-                        ),
-                        IconButton.filled(
-                          key: const Key('qtyPlus'),
-                          tooltip: 'Add one',
-                          icon: const Icon(Icons.add),
-                          onPressed: () => _run(context, () async {
-                            final t = await repo.adjust(itemId, 1);
-                            if (context.mounted) {
-                              _undoSnack(
-                                context,
-                                ref,
-                                '+1 ${v.product.name}',
-                                t,
-                              );
-                            }
-                          }),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Card(
-              child: Column(
-                children: [
-                  ListTile(
-                    leading: const Icon(Icons.place_outlined),
-                    title: const Text('Location'),
-                    subtitle: Text(v.locationPath),
-                    trailing: FilledButton.tonalIcon(
-                      icon: const Icon(Icons.drive_file_move_outlined),
-                      label: const Text('Move'),
-                      onPressed: () => _move(context, ref, v),
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: const Icon(Icons.event_outlined),
-                    title: const Text('Expires'),
-                    subtitle: Text(
-                      v.expiresOn == null
-                          ? 'No expiry date'
-                          : formatDate(v.expiresOn!),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (days != null) ExpiryChip(days: days),
-                        if (v.expiresOn != null)
-                          IconButton(
-                            tooltip: 'Clear expiry',
-                            icon: const Icon(Icons.clear),
-                            onPressed: () => _run(
-                              context,
-                              () => repo.setExpiry(itemId, null),
-                            ),
-                          ),
-                        IconButton(
-                          tooltip: 'Edit expiry',
-                          icon: const Icon(Icons.edit_calendar_outlined),
-                          onPressed: () async {
-                            final now = DateTime.now();
-                            final d = await showDatePicker(
-                              context: context,
-                              initialDate: v.expiresOn ?? addDays(now, 7),
-                              firstDate: DateTime(now.year - 1),
-                              lastDate: DateTime(now.year + 15),
-                            );
-                            if (d != null && context.mounted) {
-                              await _run(
-                                context,
-                                () => repo.setExpiry(itemId, d),
-                              );
-                            }
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: const Icon(Icons.notes_outlined),
-                    title: const Text('Note'),
-                    subtitle: Text(
-                      (v.item.note ?? '').isEmpty ? 'No note' : v.item.note!,
-                    ),
-                    trailing: IconButton(
-                      tooltip: 'Edit note',
-                      icon: const Icon(Icons.edit_outlined),
-                      onPressed: () async {
-                        final n = await _askText(
-                          context,
-                          'Note',
-                          initial: v.item.note ?? '',
-                          maxLines: 3,
-                        );
-                        if (n != null && context.mounted) {
-                          await _run(context, () => repo.setNote(itemId, n));
-                        }
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
             const SizedBox(height: 20),
+            _quantity(v),
+            const SizedBox(height: 12),
+            _facts(v),
+            const SizedBox(height: 24),
             Text('History', style: tt.titleMedium),
             const SizedBox(height: 8),
-            history.when(
-              loading: () => const LinearProgressIndicator(),
-              error: (e, _) => Text(friendlyError(e)),
-              data: (list) => list.isEmpty
-                  ? const Text('No history yet.')
-                  : Card(
-                      child: Column(
-                        children: [
-                          for (final h in list)
-                            ListTile(
-                              dense: true,
-                              leading: CircleAvatar(
-                                radius: 16,
-                                backgroundColor: h.adjustment.delta >= 0
-                                    ? cs.primaryContainer
-                                    : cs.errorContainer,
-                                child: Icon(
-                                  h.adjustment.delta >= 0
-                                      ? Icons.add
-                                      : Icons.remove,
-                                  size: 16,
-                                ),
-                              ),
-                              title: Text(
-                                '${h.adjustment.delta >= 0 ? '+' : '−'}'
-                                '${qtyText(h.adjustment.delta.abs())}'
-                                '${h.username == null ? '' : ' by ${h.username}'}',
-                              ),
-                              subtitle: Text(
-                                DateFormat.yMMMd().add_Hm().format(
-                                  h.adjustment.at.toLocal(),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-            ),
+            _history(),
             if (v.product.source == 'off') ...[
               const SizedBox(height: 16),
               InkWell(
@@ -318,103 +178,192 @@ class ItemDetailView extends ConsumerWidget {
                 ),
               ),
             ],
-            const SizedBox(height: 24),
-            if (!embedded)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: () => context.go('/inventory'),
-                  icon: const Icon(Icons.inventory_2_outlined),
-                  label: const Text('Back to inventory'),
-                ),
-              ),
           ],
         ),
       ),
     );
   }
 
-  Future<void> _move(BuildContext context, WidgetRef ref, ItemView v) async {
-    final pick = await showLocationPicker(
-      context,
-      title: 'Move to…',
-      excludeIds: {v.item.locationId},
+  Widget _quantity(ItemView v) {
+    final actions = ref.read(itemActionsProvider);
+    final cs = Theme.of(context).colorScheme;
+    return Card(
+      color: cs.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            IconButton.filledTonal(
+              key: const Key('qtyMinus'),
+              tooltip: 'Remove one',
+              iconSize: 28,
+              icon: const Icon(Icons.remove),
+              onPressed: v.inStock
+                  ? () => actions.adjust(context, v, -1)
+                  : null,
+            ),
+            Expanded(
+              child: Tooltip(
+                message: 'Tap to enter the exact quantity',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => actions.setQuantity(context, v),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Column(
+                      children: [
+                        Text(
+                          qtyText(v.quantity, v.item.unit),
+                          key: const Key('qtyValue'),
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.headlineMedium
+                              ?.copyWith(color: cs.onSecondaryContainer),
+                        ),
+                        Text(
+                          v.inStock ? 'in stock · tap to edit' : 'ran out',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: cs.onSecondaryContainer),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            IconButton.filled(
+              key: const Key('qtyPlus'),
+              tooltip: 'Add one',
+              iconSize: 28,
+              icon: const Icon(Icons.add),
+              onPressed: () => actions.adjust(context, v, 1),
+            ),
+          ],
+        ),
+      ),
     );
-    final target = pick?.location;
-    if (target == null || !context.mounted) return;
-    double? qty;
-    if (v.quantity > 1) {
-      qty = await _askQuantity(context, v.quantity);
-      if (qty == null) return;
-    }
-    if (!context.mounted) return;
-    await _run(context, () async {
-      final t = await ref
-          .read(itemRepoProvider)
-          .moveItem(v.item.id, target.id, qty: qty);
-      if (context.mounted) {
-        _undoSnack(
-          context,
-          ref,
-          'Moved ${v.product.name} to ${target.name}',
-          t,
-        );
-      }
-    });
   }
 
-  Future<double?> _askQuantity(BuildContext context, double max) {
-    final c = TextEditingController(text: qtyText(max));
-    return showDialog<double>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('How many to move?'),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(helperText: 'Up to ${qtyText(max)}'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
+  Future<void> _editExpiry(ItemView v) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final d = await pickExpiryDate(context, initial: v.expiresOn);
+    if (d != null) {
+      await guarded(messenger, () => _repo.setExpiry(widget.itemId, d));
+    }
+  }
+
+  Future<void> _editNote(ItemView v) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final n = await askText(
+      context,
+      title: 'Note',
+      label: 'Note',
+      initial: v.item.note ?? '',
+      maxLines: 3,
+    );
+    if (n != null) {
+      await guarded(messenger, () => _repo.setNote(widget.itemId, n));
+    }
+  }
+
+  Widget _facts(ItemView v) {
+    final days = v.daysUntilExpiry();
+    final note = v.item.note ?? '';
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          ListTile(
+            key: const Key('moveItem'),
+            leading: const Icon(Icons.place_outlined),
+            title: Text(v.locationPath),
+            subtitle: const Text('Tap to move'),
+            trailing: const Icon(Icons.drive_file_move_outlined),
+            onTap: () => ref.read(itemActionsProvider).move(context, v),
           ),
-          FilledButton(
-            onPressed: () {
-              final n = double.tryParse(c.text.replaceAll(',', '.'));
-              if (n != null && n > 0 && n <= max) Navigator.pop(ctx, n);
-            },
-            child: const Text('Move'),
+          ListTile(
+            key: const Key('editExpiry'),
+            leading: const Icon(Icons.event_outlined),
+            title: Text(
+              v.expiresOn == null
+                  ? 'Add an expiry date'
+                  : 'Expires ${formatDate(v.expiresOn!)}',
+            ),
+            subtitle: days == null
+                ? null
+                : Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: ExpiryChip(days: days),
+                  ),
+            trailing: v.expiresOn == null
+                ? const Icon(Icons.chevron_right)
+                : IconButton(
+                    tooltip: 'Remove expiry date',
+                    icon: const Icon(Icons.clear),
+                    onPressed: () => guarded(
+                      ScaffoldMessenger.of(context),
+                      () => _repo.setExpiry(widget.itemId, null),
+                    ),
+                  ),
+            onTap: () => _editExpiry(v),
+          ),
+          ListTile(
+            key: const Key('editNote'),
+            leading: const Icon(Icons.notes_outlined),
+            title: Text(note.isEmpty ? 'Add a note' : note),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _editNote(v),
           ),
         ],
       ),
     );
   }
-}
 
-Future<String?> _askText(
-  BuildContext context,
-  String title, {
-  String initial = '',
-  int maxLines = 1,
-}) {
-  final c = TextEditingController(text: initial);
-  return showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(title),
-      content: TextField(controller: c, autofocus: true, maxLines: maxLines),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, c.text),
-          child: const Text('Save'),
-        ),
-      ],
-    ),
-  );
+  Widget _history() {
+    final cs = Theme.of(context).colorScheme;
+    return ref
+        .watch(historyProvider(widget.itemId))
+        .when(
+          loading: () => const LinearProgressIndicator(),
+          error: (e, _) => Text(friendlyError(e)),
+          data: (list) {
+            if (list.isEmpty) return const Text('No history yet.');
+            final shown = _allHistory ? list : list.take(_historyPreview);
+            return Card(
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  for (final h in shown)
+                    ListTile(
+                      dense: true,
+                      leading: Icon(
+                        h.adjustment.delta >= 0
+                            ? Icons.add_circle_outline
+                            : Icons.remove_circle_outline,
+                        color: h.adjustment.delta >= 0
+                            ? cs.primary
+                            : cs.onSurfaceVariant,
+                      ),
+                      title: Text(
+                        '${h.adjustment.delta >= 0 ? '+' : '−'}'
+                        '${qtyText(h.adjustment.delta.abs())}'
+                        '${h.username == null ? '' : ' by ${h.username}'}',
+                      ),
+                      trailing: Text(
+                        DateFormat.yMMMd().add_Hm().format(
+                          h.adjustment.at.toLocal(),
+                        ),
+                      ),
+                    ),
+                  if (!_allHistory && list.length > _historyPreview)
+                    TextButton(
+                      onPressed: () => setState(() => _allHistory = true),
+                      child: Text('Show all ${list.length}'),
+                    ),
+                ],
+              ),
+            );
+          },
+        );
+  }
 }

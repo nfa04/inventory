@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../core/models.dart';
 import '../common/expiry.dart';
 import '../common/product_image.dart';
+import '../inventory/add_item_sheet.dart' show productUnits;
 import '../inventory/item_detail_screen.dart' show offAttribution;
 
 /// Result of the expiry sheet. [date] null = skip.
@@ -58,20 +59,13 @@ class _ExpirySheet extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: [
-                chip('+3 days', addDays(now, 3)),
-                chip('+1 week', addDays(now, 7)),
-                chip('+1 month', addMonths(now, 1)),
-                chip('+6 months', addMonths(now, 6)),
+                for (final (label, date) in expiryPresets(now))
+                  chip(label, date),
                 ActionChip(
                   avatar: const Icon(Icons.calendar_month, size: 18),
                   label: const Text('Custom…'),
                   onPressed: () async {
-                    final d = await showDatePicker(
-                      context: context,
-                      initialDate: addDays(now, 7),
-                      firstDate: DateTime(now.year - 1),
-                      lastDate: DateTime(now.year + 15),
-                    );
+                    final d = await pickExpiryDate(context, today: now);
                     if (d != null && context.mounted) {
                       Navigator.pop(context, ExpiryChoice(d));
                     }
@@ -110,8 +104,6 @@ class QuickAddResult {
   final String unit;
   final bool fromOff;
 }
-
-const productUnits = ['pcs', 'g', 'kg', 'ml', 'l', 'pack'];
 
 /// Quick-add for an unknown barcode, prefilled from [lookup] when present.
 Future<QuickAddResult?> showQuickAddSheet(

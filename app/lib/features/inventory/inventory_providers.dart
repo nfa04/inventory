@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/prefs.dart';
 import '../../core/providers.dart';
 import '../../data/repos/item_repo.dart';
 
@@ -10,11 +11,18 @@ class InventoryFilter {
     this.locationId,
     this.groupByProduct = false,
     this.hideOutOfStock = true,
+    this.sort = ItemSort.name,
+    this.descending = false,
   });
   final String search;
   final String? locationId;
   final bool groupByProduct;
   final bool hideOutOfStock;
+  final ItemSort sort;
+  final bool descending;
+
+  /// True when something narrows the list down.
+  bool get isNarrowed => search.isNotEmpty || locationId != null;
 
   InventoryFilter copyWith({
     String? search,
@@ -22,24 +30,95 @@ class InventoryFilter {
     bool clearLocation = false,
     bool? groupByProduct,
     bool? hideOutOfStock,
+    ItemSort? sort,
+    bool? descending,
   }) => InventoryFilter(
     search: search ?? this.search,
     locationId: clearLocation ? null : (locationId ?? this.locationId),
     groupByProduct: groupByProduct ?? this.groupByProduct,
     hideOutOfStock: hideOutOfStock ?? this.hideOutOfStock,
+    sort: sort ?? this.sort,
+    descending: descending ?? this.descending,
   );
 }
 
 class InventoryFilterController extends Notifier<InventoryFilter> {
   @override
-  InventoryFilter build() => const InventoryFilter();
-  void update(InventoryFilter Function(InventoryFilter) f) => state = f(state);
+  InventoryFilter build() {
+    final p = ref.read(uiPrefsProvider);
+    return InventoryFilter(
+      sort: p.inventorySort,
+      descending: p.inventorySortDescending,
+      groupByProduct: p.inventoryGrouped,
+    );
+  }
+
+  /// Sort order and grouping are remembered; search and filters are not.
+  void update(InventoryFilter Function(InventoryFilter) f) {
+    final old = state;
+    state = f(old);
+    if (old.sort != state.sort ||
+        old.descending != state.descending ||
+        old.groupByProduct != state.groupByProduct) {
+      ref
+          .read(uiPrefsProvider)
+          .setInventoryView(
+            state.sort,
+            descending: state.descending,
+            grouped: state.groupByProduct,
+          );
+    }
+  }
+
+  /// Sorts by [s]; choosing the current one again reverses the order.
+  void sortBy(ItemSort s) => update(
+    (f) => f.copyWith(sort: s, descending: f.sort == s && !f.descending),
+  );
 }
 
 final inventoryFilterProvider =
     NotifierProvider<InventoryFilterController, InventoryFilter>(
       InventoryFilterController.new,
     );
+
+/// Sorted copy of [items]. Items without an expiry date always come last when
+/// sorting by expiry; equal items are ordered by name.
+List<ItemView> sortItems(
+  List<ItemView> items,
+  ItemSort sort, {
+  bool descending = false,
+}) {
+  int name(ItemView a, ItemView b) =>
+      a.product.name.toLowerCase().compareTo(b.product.name.toLowerCase());
+  final dir = descending ? -1 : 1;
+  int compare(ItemView a, ItemView b) {
+    final int c;
+    switch (sort) {
+      case ItemSort.name:
+        c = dir * name(a, b);
+      case ItemSort.expiry:
+        final x = a.item.expiresOn, y = b.item.expiresOn;
+        if (x == null || y == null) {
+          c = x == y ? 0 : (x == null ? 1 : -1);
+        } else {
+          c = dir * x.compareTo(y);
+        }
+      case ItemSort.quantity:
+        c = dir * a.quantity.compareTo(b.quantity);
+      case ItemSort.location:
+        c =
+            dir *
+            a.locationPath.toLowerCase().compareTo(
+              b.locationPath.toLowerCase(),
+            );
+    }
+    if (c != 0) return c;
+    final n = name(a, b);
+    return n != 0 ? n : a.item.id.compareTo(b.item.id);
+  }
+
+  return [...items]..sort(compare);
+}
 
 final inventoryItemsProvider = StreamProvider.autoDispose<List<ItemView>>((
   ref,
@@ -51,7 +130,8 @@ final inventoryItemsProvider = StreamProvider.autoDispose<List<ItemView>>((
         locationId: f.locationId,
         search: f.search,
         includeOutOfStock: !f.hideOutOfStock,
-      );
+      )
+      .map((l) => sortItems(l, f.sort, descending: f.descending));
 });
 
 final expiringItemsProvider = StreamProvider.autoDispose<List<ItemView>>(

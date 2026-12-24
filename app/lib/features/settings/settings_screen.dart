@@ -102,10 +102,7 @@ class SettingsScreen extends ConsumerWidget {
     );
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Settings'),
-        actions: const [SyncIndicator(), SizedBox(width: 4)],
-      ),
+      appBar: AppBar(title: const Text('Settings')),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -125,16 +122,33 @@ class SettingsScreen extends ConsumerWidget {
                   subtitle: SelectableText(auth.serverUrl ?? '—'),
                 ),
                 ListTile(
+                  key: const Key('logoutTile'),
+                  leading: const Icon(Icons.logout),
+                  title: const Text('Sign out'),
+                  onTap: () => _logout(context, ref),
+                ),
+              ]),
+              section('Sync', [
+                ListTile(
                   leading: const Icon(Icons.sync),
                   title: Text(syncSummary(status)),
                   subtitle: const Text('Tap to sync now'),
                   onTap: () => ref.read(syncEngineProvider).syncNow(),
                 ),
                 ListTile(
-                  key: const Key('logoutTile'),
-                  leading: const Icon(Icons.logout),
-                  title: const Text('Sign out'),
-                  onTap: () => _logout(context, ref),
+                  leading: Badge(
+                    isLabelVisible: issues > 0,
+                    label: Text('$issues'),
+                    child: const Icon(Icons.report_problem_outlined),
+                  ),
+                  title: const Text('Sync issues'),
+                  subtitle: Text(
+                    issues == 0
+                        ? 'No rejected changes'
+                        : '$issues change${issues == 1 ? '' : 's'} rejected by the server',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/sync-issues'),
                 ),
               ]),
               section('Appearance', [
@@ -196,22 +210,7 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                 ),
               ]),
-              section('Data', [
-                ListTile(
-                  leading: Badge(
-                    isLabelVisible: issues > 0,
-                    label: Text('$issues'),
-                    child: const Icon(Icons.report_problem_outlined),
-                  ),
-                  title: const Text('Sync issues'),
-                  subtitle: Text(
-                    issues == 0
-                        ? 'No rejected changes'
-                        : '$issues change${issues == 1 ? '' : 's'} rejected by the server',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => context.push('/sync-issues'),
-                ),
+              section('Household', [
                 if (user?.isAdmin ?? false)
                   ListTile(
                     leading: const Icon(Icons.group_outlined),

@@ -70,3 +70,29 @@ DateTime addDays(DateTime from, int days) =>
     DateTime(from.year, from.month, from.day + days);
 DateTime addMonths(DateTime from, int months) =>
     DateTime(from.year, from.month + months, from.day);
+
+/// Quick expiry choices offered everywhere a date is asked for.
+List<(String, DateTime)> expiryPresets(DateTime today) => [
+  ('+3 days', addDays(today, 3)),
+  ('+1 week', addDays(today, 7)),
+  ('+1 month', addMonths(today, 1)),
+  ('+6 months', addMonths(today, 6)),
+];
+
+/// Calendar for an exact expiry date.
+Future<DateTime?> pickExpiryDate(
+  BuildContext context, {
+  DateTime? initial,
+  DateTime? today,
+}) {
+  final now = today ?? DateTime.now();
+  final start = initial ?? addDays(now, 7);
+  final first = DateTime(now.year - 1);
+  final last = DateTime(now.year + 15);
+  return showDatePicker(
+    context: context,
+    initialDate: start,
+    firstDate: start.isBefore(first) ? start : first,
+    lastDate: start.isAfter(last) ? start : last,
+  );
+}

@@ -3,17 +3,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/providers.dart';
 import '../../data/repos/location_repo.dart';
+import '../common/app_bar_actions.dart';
+import '../common/empty_state.dart';
 import '../common/errors.dart';
-import '../common/location_picker.dart';
-import '../common/sync_indicator.dart';
-import '../inventory/inventory_providers.dart';
-import '../scan/code_scanner.dart';
-import 'label_dialog.dart';
-import 'label_pdf.dart';
-import 'label_service.dart';
+import '../common/new_location_dialog.dart';
+import 'location_providers.dart';
 
+/// "1 item" / "3 items" / "Empty".
+String itemCountText(int n) => switch (n) {
+  0 => 'Empty',
+  1 => '1 item',
+  _ => '$n items',
+};
+
+/// The location tree. Tapping a row always opens that location; the chevron
+/// only shows or hides what is inside.
 class LocationsScreen extends ConsumerStatefulWidget {
   const LocationsScreen({super.key});
   @override
@@ -21,109 +26,32 @@ class LocationsScreen extends ConsumerStatefulWidget {
 }
 
 class _LocationsScreenState extends ConsumerState<LocationsScreen> {
-  late final Stream<List<LocationNode>> _tree = ref
-      .read(locationRepoProvider)
-      .watchTree();
+  /// Explicitly opened/closed locations; the top level starts open.
+  final _open = <String, bool>{};
+  String _query = '';
 
-  void _snack(String m) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  bool _isOpen(LocationNode n) => _open[n.location.id] ?? n.depth == 0;
 
-  Future<void> _guard(Future<void> Function() f) async {
-    try {
-      await f();
-    } catch (e) {
-      if (mounted) _snack(friendlyError(e));
+  List<LocationNode> _rows(List<LocationNode> roots) {
+    final q = _query.trim().toLowerCase();
+    if (q.isNotEmpty) {
+      return roots.allNodes
+          .where((n) => n.path.toLowerCase().contains(q))
+          .toList();
     }
-  }
+    final out = <LocationNode>[];
+    void walk(LocationNode n) {
+      out.add(n);
+      if (_isOpen(n)) n.children.forEach(walk);
+    }
 
-  Future<void> _create(String? parentId) async {
-    final name = await _askName(context, 'New location');
-    if (name == null) return;
-    await _guard(
-      () => ref.read(locationRepoProvider).create(name, parentId).then((_) {}),
-    );
-  }
-
-  Future<void> _rename(LocationNode n) async {
-    final name = await _askName(
-      context,
-      'Rename location',
-      initial: n.location.name,
-    );
-    if (name == null) return;
-    await _guard(
-      () => ref.read(locationRepoProvider).rename(n.location.id, name),
-    );
-  }
-
-  Future<void> _move(LocationNode n) async {
-    final pick = await showLocationPicker(
-      context,
-      title: 'Move "${n.location.name}" into…',
-      excludeIds: {n.location.id},
-      allowTopLevel: true,
-    );
-    if (pick == null) return;
-    await _guard(
-      () =>
-          ref.read(locationRepoProvider).move(n.location.id, pick.location?.id),
-    );
-  }
-
-  Future<void> _delete(LocationNode n) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Delete "${n.location.name}"?'),
-        content: const Text(
-          'Only empty locations can be deleted. This syncs to all devices.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    await _guard(() => ref.read(locationRepoProvider).delete(n.location.id));
-  }
-
-  Future<void> _assignCode(LocationNode n) async {
-    final code = await showDialog<String>(
-      context: context,
-      builder: (_) => _AssignCodeDialog(current: n.location.code),
-    );
-    if (code == null) return;
-    await _guard(() async {
-      await ref.read(locationRepoProvider).assignCode(n.location.id, code);
-      if (mounted) {
-        _snack(code.isEmpty ? 'Code removed' : 'Code assigned: $code');
-      }
-    });
-  }
-
-  Future<void> _label(LocationNode n) async {
-    await _guard(() async {
-      final code = await ensureLocationCode(
-        ref.read(locationRepoProvider),
-        n.location,
-      );
-      if (!mounted) return;
-      await showLabelDialog(
-        context,
-        LabelData(name: n.location.name, path: n.path, code: code),
-      );
-    });
+    roots.forEach(walk);
+    return out;
   }
 
   @override
   Widget build(BuildContext context) {
+    final tree = ref.watch(locationTreeProvider);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Locations'),
@@ -133,259 +61,105 @@ class _LocationsScreenState extends ConsumerState<LocationsScreen> {
             icon: const Icon(Icons.print_outlined),
             onPressed: () => context.push('/labels'),
           ),
-          const SyncIndicator(),
-          const SizedBox(width: 4),
+          ...appBarActions(context),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _create(null),
-        icon: const Icon(Icons.add),
-        label: const Text('New location'),
-      ),
-      body: StreamBuilder<List<LocationNode>>(
-        stream: _tree,
-        builder: (context, snap) {
-          final roots = snap.data;
-          if (roots == null) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (roots.isEmpty) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(32),
-                child: Text(
-                  'No locations yet. Add rooms, shelves and boxes to say '
-                  'where things live.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            );
-          }
-          return Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 900),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-                children: [
-                  Card(
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(children: [for (final r in roots) _tile(r)]),
+      floatingActionButton: tree.value?.isEmpty ?? true
+          ? null
+          : FloatingActionButton.extended(
+              key: const Key('newLocation'),
+              onPressed: () => showNewLocationDialog(context),
+              icon: const Icon(Icons.add),
+              label: const Text('New location'),
+            ),
+      body: tree.when(
+        skipLoadingOnReload: true,
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) => Center(child: Text(friendlyError(e))),
+        data: (roots) => roots.isEmpty
+            ? EmptyState(
+                icon: Icons.add_location_alt_outlined,
+                title: 'No locations yet',
+                message:
+                    'Add rooms, shelves and boxes to say where things live. '
+                    'Each one can get a printed label to scan.',
+                actions: [
+                  FilledButton.icon(
+                    onPressed: () => showNewLocationDialog(context),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Create your first location'),
                   ),
                 ],
-              ),
-            ),
-          );
-        },
+              )
+            : _list(roots),
       ),
     );
   }
 
-  Widget _tile(LocationNode n) {
-    final trailing = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (n.location.code != null)
-          Tooltip(
-            message: 'Has label code ${n.location.code}',
-            child: const Icon(Icons.qr_code_2, size: 20),
-          ),
-        const SizedBox(width: 8),
-        Badge(
-          label: Text('${n.totalItemCount}'),
-          isLabelVisible: n.totalItemCount > 0,
-          child: const SizedBox(width: 8),
-        ),
-        const SizedBox(width: 8),
-        _menu(n),
-      ],
-    );
-    void showItems() {
-      ref
-          .read(inventoryFilterProvider.notifier)
-          .update((f) => f.copyWith(locationId: n.location.id));
-      context.go('/inventory');
-    }
-
-    final title = Text(n.location.name);
-    final subtitle = Text(
-      '${n.itemCount} here · ${n.totalItemCount} total',
-      style: Theme.of(context).textTheme.bodySmall,
-    );
-    if (n.children.isEmpty) {
-      return ListTile(
-        key: ValueKey('loc-${n.location.id}'),
-        leading: const Icon(Icons.inventory_2_outlined),
-        title: title,
-        subtitle: subtitle,
-        trailing: trailing,
-        onTap: showItems,
-      );
-    }
-    return ExpansionTile(
-      key: PageStorageKey('loc-${n.location.id}'),
-      shape: const Border(),
-      collapsedShape: const Border(),
-      initiallyExpanded: n.depth == 0,
-      leading: const Icon(Icons.folder_outlined),
-      title: title,
-      subtitle: subtitle,
-      trailing: trailing,
-      childrenPadding: const EdgeInsetsDirectional.only(start: 20),
-      children: [for (final c in n.children) _tile(c)],
-    );
-  }
-
-  Widget _menu(LocationNode n) {
-    return PopupMenuButton<String>(
-      tooltip: 'Location actions',
-      onSelected: (v) => switch (v) {
-        'items' => context.go('/inventory'),
-        'add' => _create(n.location.id),
-        'rename' => _rename(n),
-        'move' => _move(n),
-        'code' => _assignCode(n),
-        'label' => _label(n),
-        'delete' => _delete(n),
-        _ => null,
-      },
-      itemBuilder: (_) => const [
-        PopupMenuItem(value: 'add', child: Text('Add sub-location')),
-        PopupMenuItem(value: 'rename', child: Text('Rename')),
-        PopupMenuItem(value: 'move', child: Text('Move…')),
-        PopupMenuDivider(),
-        PopupMenuItem(value: 'code', child: Text('Assign code (scan sticker)')),
-        PopupMenuItem(value: 'label', child: Text('Generate / show label')),
-        PopupMenuDivider(),
-        PopupMenuItem(value: 'delete', child: Text('Delete')),
-      ],
-    );
-  }
-}
-
-Future<String?> _askName(
-  BuildContext context,
-  String title, {
-  String initial = '',
-}) {
-  final c = TextEditingController(text: initial);
-  final key = GlobalKey<FormState>();
-  return showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(title),
-      content: Form(
-        key: key,
-        child: TextFormField(
-          controller: c,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Name'),
-          validator: (v) => (v ?? '').trim().isEmpty ? 'Enter a name' : null,
-          onFieldSubmitted: (_) {
-            if (key.currentState!.validate()) Navigator.pop(ctx, c.text.trim());
-          },
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () {
-            if (key.currentState!.validate()) Navigator.pop(ctx, c.text.trim());
-          },
-          child: const Text('Save'),
-        ),
-      ],
-    ),
-  );
-}
-
-/// Type or scan an existing sticker's code. Returns '' to clear the code.
-class _AssignCodeDialog extends StatefulWidget {
-  const _AssignCodeDialog({this.current});
-  final String? current;
-  @override
-  State<_AssignCodeDialog> createState() => _AssignCodeDialogState();
-}
-
-class _AssignCodeDialogState extends State<_AssignCodeDialog> {
-  late final _c = TextEditingController(text: widget.current ?? '');
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  Future<void> _scan() async {
-    final code = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => SizedBox(
-        height: MediaQuery.sizeOf(ctx).height * 0.7,
+  Widget _list(List<LocationNode> roots) {
+    final rows = _rows(roots);
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 900),
         child: Column(
           children: [
-            ListTile(
-              title: const Text('Scan the sticker'),
-              trailing: IconButton(
-                icon: const Icon(Icons.close),
-                onPressed: () => Navigator.pop(ctx),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: SearchBar(
+                key: const Key('locationsSearch'),
+                hintText: 'Search locations',
+                elevation: const WidgetStatePropertyAll(0),
+                leading: const Padding(
+                  padding: EdgeInsets.only(left: 8),
+                  child: Icon(Icons.search),
+                ),
+                onChanged: (v) => setState(() => _query = v),
               ),
             ),
-            Expanded(child: CodeScanner(onCode: (c) => Navigator.pop(ctx, c))),
+            Expanded(
+              child: rows.isEmpty
+                  ? const EmptyState(
+                      icon: Icons.search_off,
+                      title: 'No locations found',
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 96),
+                      itemCount: rows.length,
+                      itemBuilder: (_, i) => _row(rows[i]),
+                    ),
+            ),
           ],
         ),
       ),
     );
-    if (code != null) setState(() => _c.text = code);
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Assign code'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text(
-            'Scan or type the code of a barcode/QR sticker you already '
-            'have. Scanning it later selects this location.',
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const Key('assignCodeField'),
-            controller: _c,
-            autofocus: true,
-            onSubmitted: (v) => Navigator.pop(context, v.trim()),
-            decoration: InputDecoration(
-              labelText: 'Code',
-              suffixIcon: IconButton(
-                tooltip: 'Scan',
-                icon: const Icon(Icons.qr_code_scanner),
-                onPressed: _scan,
+  Widget _row(LocationNode n) {
+    final searching = _query.trim().isNotEmpty;
+    final open = _isOpen(n);
+    return Padding(
+      key: ValueKey('loc-${n.location.id}'),
+      padding: EdgeInsetsDirectional.only(start: searching ? 0 : n.depth * 24),
+      child: ListTile(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        contentPadding: const EdgeInsetsDirectional.only(start: 4, end: 12),
+        horizontalTitleGap: 4,
+        leading: searching || n.children.isEmpty
+            ? const SizedBox(
+                width: 48,
+                child: Icon(Icons.inventory_2_outlined, size: 20),
+              )
+            : IconButton(
+                key: ValueKey('toggle-${n.location.id}'),
+                tooltip: open ? 'Collapse' : 'Expand',
+                icon: Icon(open ? Icons.expand_more : Icons.chevron_right),
+                onPressed: () => setState(() => _open[n.location.id] = !open),
               ),
-            ),
-          ),
-        ],
+        title: Text(searching ? n.path : n.location.name),
+        trailing: Text(itemCountText(n.totalItemCount)),
+        onTap: () => context.push('/locations/${n.location.id}'),
       ),
-      actions: [
-        if (widget.current != null)
-          TextButton(
-            onPressed: () => Navigator.pop(context, ''),
-            child: const Text('Remove code'),
-          ),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, _c.text.trim()),
-          child: const Text('Save'),
-        ),
-      ],
     );
   }
 }
