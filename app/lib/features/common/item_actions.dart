@@ -23,10 +23,15 @@ Future<void> guarded(
   }
 }
 
+/// How long an Undo is offered, and how close taps must be to share it.
+const _undoTime = Duration(seconds: 5);
+
 /// Consecutive quantity changes of one item that share a single Undo.
 class _Burst {
-  _Burst(this.itemId);
+  _Burst(this.itemId, this.messenger);
   final String itemId;
+  final ScaffoldMessengerState messenger;
+  DateTime last = DateTime.now();
   double delta = 0;
   final adjustments = <AppliedAdjustment>[];
 }
@@ -36,57 +41,74 @@ class ItemActions {
   ItemActions(this._repo);
   final ItemRepo _repo;
   _Burst? _burst;
+
+  /// Where the current Undo message is. Pages and tabs have separate
+  /// messengers, and only one Undo may be offered at a time.
+  ScaffoldMessengerState? _undoAt;
   Future<void> _queue = Future.value();
 
   /// Changes the displayed quantity by [delta] (never below zero). Quick
   /// repeated taps are applied in order and undone together.
-  Future<void> adjust(BuildContext context, ItemView v, double delta) {
-    // Captured now: the row may be gone (0 left) once the change is applied.
-    final messenger = ScaffoldMessenger.of(context);
+  Future<void> adjust(BuildContext context, ItemView v, double delta) =>
+      _change(ScaffoldMessenger.of(context), v, (shown) => shown + delta);
+
+  /// [messenger] is passed in because the row may be gone (0 left) once the
+  /// change is applied. [target] gets the quantity at that moment.
+  Future<void> _change(
+    ScaffoldMessengerState messenger,
+    ItemView v,
+    double Function(double shown) target,
+  ) {
     return _queue = _queue.then(
-      (_) => guarded(messenger, () => _adjust(messenger, v, delta)),
+      (_) => guarded(messenger, () => _apply(messenger, v, target)),
     );
   }
 
-  Future<void> _adjust(
+  Future<void> _apply(
     ScaffoldMessengerState messenger,
     ItemView v,
-    double delta,
+    double Function(double shown) targetOf,
   ) async {
     final id = v.item.id;
     final raw = (await _repo.getById(id))?.quantity ?? 0;
     final shown = math.max(0.0, raw);
-    final target = math.max(0.0, shown + delta);
+    final target = math.max(0.0, targetOf(shown));
     if (target == shown) return;
     final token = await _repo.adjust(id, target - raw);
 
     var burst = _burst;
-    if (burst == null || burst.itemId != id) burst = _burst = _Burst(id);
-    burst.delta += target - shown;
-    burst.adjustments.addAll(token.adjustments);
+    final now = DateTime.now();
+    if (burst == null ||
+        burst.itemId != id ||
+        burst.messenger != messenger ||
+        now.difference(burst.last) > _undoTime) {
+      burst = _Burst(id, messenger);
+    }
+    burst
+      ..last = now
+      ..delta += target - shown
+      ..adjustments.addAll(token.adjustments);
 
-    final sign = burst.delta < 0 ? '−' : '+';
-    final b = burst;
     showUndo(
       messenger,
       burst.delta == 0
           ? '${v.product.name}: unchanged'
-          : '$sign${qtyText(burst.delta.abs(), v.item.unit)} ${v.product.name}',
+          : '${burst.delta < 0 ? '−' : '+'}'
+                '${qtyText(burst.delta.abs(), v.item.unit)} ${v.product.name}',
       UndoToken(itemId: id, adjustments: List.of(burst.adjustments)),
-      onClosed: () {
-        if (identical(_burst, b)) _burst = null;
-      },
     );
+    _burst = burst; // showUndo ended it; it goes on for the next tap
   }
 
   /// Asks for the exact quantity.
   Future<void> setQuantity(BuildContext context, ItemView v) async {
+    final messenger = ScaffoldMessenger.of(context);
     final q = await askQuantity(
       context,
       title: 'How many are there?',
       initial: v.quantity,
     );
-    if (q != null && context.mounted) await adjust(context, v, q - v.quantity);
+    if (q != null) await _change(messenger, v, (_) => q);
   }
 
   /// Asks where to (and how many), then moves.
@@ -117,34 +139,36 @@ class ItemActions {
     });
   }
 
-  /// Shows [text] with an Undo for [token], replacing any earlier message.
+  /// Shows [text] with an Undo for [token], replacing any earlier one
+  /// (wherever it is shown).
   void showUndo(
     ScaffoldMessengerState messenger,
     String text,
-    UndoToken token, {
-    VoidCallback? onClosed,
-  }) {
+    UndoToken token,
+  ) {
+    _burst = null;
+    final old = _undoAt;
+    if (old != null && old != messenger && old.mounted) {
+      old.removeCurrentSnackBar();
+    }
+    _undoAt = messenger;
     messenger.removeCurrentSnackBar();
-    messenger
-        .showSnackBar(
-          SnackBar(
-            content: Text(text),
-            persist: false,
-            duration: const Duration(seconds: 5),
-            action: SnackBarAction(
-              label: 'Undo',
-              onPressed: () {
-                _burst = null;
-                guarded(messenger, () => _repo.undo(token));
-              },
-            ),
-          ),
-        )
-        .closed
-        .then((reason) {
-          // "remove" = replaced by the next message of the same burst.
-          if (reason != SnackBarClosedReason.remove) onClosed?.call();
-        });
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(text),
+        persist: false,
+        duration: _undoTime,
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            _burst = null;
+            _queue = _queue.then(
+              (_) => guarded(messenger, () => _repo.undo(token)),
+            );
+          },
+        ),
+      ),
+    );
   }
 }
 

@@ -187,6 +187,8 @@ class _ItemDetailViewState extends ConsumerState<ItemDetailView> {
   Widget _quantity(ItemView v) {
     final actions = ref.read(itemActionsProvider);
     final cs = Theme.of(context).colorScheme;
+    // Weights and volumes have no sensible step of one.
+    final steps = !isMeasuredUnit(v.item.unit);
     return Card(
       color: cs.secondaryContainer,
       child: Padding(
@@ -194,15 +196,16 @@ class _ItemDetailViewState extends ConsumerState<ItemDetailView> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            IconButton.filledTonal(
-              key: const Key('qtyMinus'),
-              tooltip: 'Remove one',
-              iconSize: 28,
-              icon: const Icon(Icons.remove),
-              onPressed: v.inStock
-                  ? () => actions.adjust(context, v, -1)
-                  : null,
-            ),
+            if (steps)
+              IconButton.filledTonal(
+                key: const Key('qtyMinus'),
+                tooltip: 'Remove one',
+                iconSize: 28,
+                icon: const Icon(Icons.remove),
+                onPressed: v.inStock
+                    ? () => actions.adjust(context, v, -1)
+                    : null,
+              ),
             Expanded(
               child: Tooltip(
                 message: 'Tap to enter the exact quantity',
@@ -231,13 +234,14 @@ class _ItemDetailViewState extends ConsumerState<ItemDetailView> {
                 ),
               ),
             ),
-            IconButton.filled(
-              key: const Key('qtyPlus'),
-              tooltip: 'Add one',
-              iconSize: 28,
-              icon: const Icon(Icons.add),
-              onPressed: () => actions.adjust(context, v, 1),
-            ),
+            if (steps)
+              IconButton.filled(
+                key: const Key('qtyPlus'),
+                tooltip: 'Add one',
+                iconSize: 28,
+                icon: const Icon(Icons.add),
+                onPressed: () => actions.adjust(context, v, 1),
+              ),
           ],
         ),
       ),

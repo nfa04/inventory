@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:home_inventory/core/prefs.dart';
 import 'package:home_inventory/features/inventory/inventory_providers.dart';
 import 'package:home_inventory/features/scan/code_scanner.dart';
+import 'package:home_inventory/features/scan/scan_controller.dart';
+import 'package:home_inventory/features/scan/scan_providers.dart';
 
 import 'support.dart';
 import 'ui_support.dart';
@@ -83,6 +85,65 @@ void main() {
     expect(find.text('Undo'), findsNothing);
     await h.stop();
   });
+
+  testWidgets('a move ends the shared undo', (tester) async {
+    final h = await AppHarness.start(tester, seed: _seed);
+    await h.tap(find.byKey(ValueKey('item-$tomatoes')));
+    await h.tap(find.byKey(const Key('qtyMinus')));
+    expect(find.text('−1 Tomatoes'), findsOneWidget);
+    await h.tap(find.byKey(const Key('moveItem')));
+    await h.tap(find.text('Kitchen').last);
+    await h.tap(find.byKey(const Key('dialogConfirm')));
+    expect(find.text('Moved Tomatoes to Kitchen'), findsOneWidget);
+    await h.tap(find.byKey(const Key('qtyMinus')));
+    expect(find.text('−1 Tomatoes'), findsOneWidget);
+    await h.tap(find.text('Undo'));
+    expect(await qty(h, tomatoes), 2);
+    await h.stop();
+  });
+
+  testWidgets('only one undo is offered across pages', (tester) async {
+    final h = await AppHarness.start(tester, seed: _seed);
+    await h.tap(find.byKey(ValueKey('item-$tomatoes')));
+    await h.tap(find.byKey(const Key('qtyMinus')));
+    await h.tap(find.byType(BackButton));
+    await h.tap(find.byKey(ValueKey('minus-$tomatoes')));
+    expect(await qty(h, tomatoes), 1);
+    expect(find.text('Undo'), findsOneWidget);
+    expect(find.text('−1 Tomatoes'), findsOneWidget);
+    await h.tap(find.text('Undo'));
+    expect(await qty(h, tomatoes), 2);
+    await h.stop();
+  });
+
+  for (final (name, size, keyboard) in [
+    ('landscape phone', const Size(800, 360), 0.0),
+    ('small phone with keyboard', const Size(360, 640), 280.0),
+  ]) {
+    testWidgets('$name: scan fits, settings reachable', (tester) async {
+      final h = await AppHarness.start(tester, size: size, seed: _seed);
+      await h.tap(find.text('Scan').first);
+      h.container.read(scanControllerProvider)
+        ..mode = ScanMode.add
+        ..setActiveLocation((await h.db((e) => e.locations.getById(pantry)))!);
+      await h.settle();
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      await tester.enterText(find.byKey(const Key('manualCodeField')), '222');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await h.settle();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('lastScanCard')), findsOneWidget);
+      final field = tester.getRect(find.byKey(const Key('manualCodeField')));
+      expect(field.bottom, lessThanOrEqualTo(size.height - keyboard));
+      expect(find.byKey(const Key('undoScan')).hitTestable(), findsOneWidget);
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await h.settle();
+      await tester.tap(find.byKey(const Key('settingsButton')));
+      await h.settle();
+      expect(find.text('Appearance', skipOffstage: false), findsOneWidget);
+      await h.stop();
+    });
+  }
 
   testWidgets('tapping any location opens it, inventory filter untouched', (
     tester,

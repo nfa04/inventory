@@ -112,12 +112,21 @@ class _AddItemSheetState extends ConsumerState<_AddItemSheet> {
     try {
       final items = ref.read(itemRepoProvider);
       final name = _name.text.trim();
-      // Typing the full name of a known product means that product.
-      var product =
-          _product ??
-          products.firstWhereOrNull(
-            (p) => p.name.toLowerCase() == name.toLowerCase(),
-          );
+      // Typing the full name of a known product means that product, unless
+      // several (e.g. two brands) share the name: then one must be picked.
+      final named = _product != null
+          ? [_product!]
+          : products
+                .where((p) => p.name.toLowerCase() == name.toLowerCase())
+                .toList();
+      if (named.length > 1) {
+        setState(() {
+          _busy = false;
+          _error = 'There are several products called "$name". Pick one above.';
+        });
+        return;
+      }
+      var product = named.firstOrNull;
       final known = product;
       if (known != null) {
         // The amount is added to matching stock, so units must agree.
